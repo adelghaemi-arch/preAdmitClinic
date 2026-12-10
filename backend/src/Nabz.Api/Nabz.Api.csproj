@@ -27,6 +27,7 @@
 
   <ItemGroup>
     <Content Update="SeedData\form-catalog.seed.json" CopyToOutputDirectory="PreserveNewest" />
+    <Content Update="SeedData\clinical-form-catalog.seed.json" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
 </Project>

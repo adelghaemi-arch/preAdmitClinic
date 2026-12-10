@@ -1,7 +1,7 @@
 /*
  File: backend/src/Nabz.Domain/Entities/FormEntities.cs
- Description: تعریف فرم پیش‌پذیرش و پاسخ draft/submitted
- Parent Dependencies: FormPublishStatus, FormResponseStatus
+ Description: تعریف فرم پیش‌پذیرش/بالینی، پاسخ (IncludeAudienceHidden)، تگ تخصص، visit، concept
+ Parent Dependencies: FormPublishStatus, FormResponseStatus, FormKind, FormOwnerScope
  */
 
 using Nabz.Domain.Common;
@@ -20,6 +20,15 @@ public class FormDefinition : EntityBase
     public string? WarningText { get; set; }
     /// <summary>JSON مخاطب هدف (جنسیت/سن/وضعیت تأهل).</summary>
     public string TargetAudienceJson { get; set; } = "{}";
+
+    // پیش‌فرض PreAdmit تا ردیف‌های قدیمی و seed بدون تغییر رفتار بمانند
+    public FormKind Kind { get; set; } = FormKind.PreAdmit;
+    public FormOwnerScope OwnerScope { get; set; } = FormOwnerScope.Clinic;
+    /// <summary>فقط برای Scope=Specialist؛ فرم کلینیک null است.</summary>
+    public Guid? OwnerUserId { get; set; }
+
+    /// <summary>JSON آرایهٔ کد تخصص پیشنهادی (مثلاً ["cardio"])؛ خالی/null = عمومی. فقط Clinical معنا دارد.</summary>
+    public string? SpecialtyTagsJson { get; set; }
 
     public ICollection<FormSection> Sections { get; set; } = new List<FormSection>();
     public ICollection<FormItem> Items { get; set; } = new List<FormItem>();
@@ -66,6 +75,15 @@ public class FormResponse : EntityBase
     public FormResponseStatus Status { get; set; } = FormResponseStatus.Draft;
     public DateTime? SubmittedAt { get; set; }
 
+    /// <summary>نویسنده پاسخ بالینی؛ پیش‌پذیرش null می‌ماند.</summary>
+    public Guid? AuthorUserId { get; set; }
+    /// <summary>جلسه ویزیت بالینی؛ پیش‌پذیرش null می‌ماند.</summary>
+    public Guid? VisitId { get; set; }
+    public ClinicalVisit? Visit { get; set; }
+
+    /// <summary>فقط Clinical: پزشک آیتم‌های مخفی‌شده با visibilityRules را برای این پاسخ عمداً نمایان کرده است.</summary>
+    public bool IncludeAudienceHidden { get; set; }
+
     public ICollection<FormAnswer> Answers { get; set; } = new List<FormAnswer>();
 }
 
@@ -78,4 +96,31 @@ public class FormAnswer : EntityBase
     public string? ValueRaw { get; set; }
     public string? Notes { get; set; }
     public bool SkippedByRule { get; set; }
+}
+
+/// <summary>ظرف جلسه ویزیت برای پاسخ‌های بالینی — مستقل از VisitStation صف.</summary>
+public class ClinicalVisit : EntityBase
+{
+    public Guid ClinicId { get; set; }
+    public Guid PatientId { get; set; }
+    public Patient Patient { get; set; } = null!;
+    public Guid OpenedByUserId { get; set; }
+    public DateTime OpenedAt { get; set; } = DateTime.UtcNow;
+    public DateTime? ClosedAt { get; set; }
+
+    public ICollection<FormResponse> Responses { get; set; } = new List<FormResponse>();
+}
+
+/// <summary>آخرین مقدار مفهوم کدگذاری‌شده روی پرونده بیمار برای hydrate بین‌فرمی.</summary>
+public class PatientConceptValue : EntityBase
+{
+    public Guid PatientId { get; set; }
+    public Patient Patient { get; set; } = null!;
+    public string ConceptKey { get; set; } = string.Empty;
+    public string System { get; set; } = string.Empty;
+    public string? ValueCode { get; set; }
+    public string? ValueRaw { get; set; }
+    public string? Notes { get; set; }
+    public Guid? SourceResponseId { get; set; }
+    public Guid UpdatedByUserId { get; set; }
 }

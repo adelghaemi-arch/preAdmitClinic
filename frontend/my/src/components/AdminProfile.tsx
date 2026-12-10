@@ -24,6 +24,7 @@ import { activeClinicRooms } from "@/lib/api/clinic-stations";
 import { toFaDigits, toLatinDigits } from "@/lib/persian";
 import { roomStaffDisplay, totalVisitMinutes } from "@/lib/workspace";
 import { AdminFormsBuilder } from "./AdminFormsBuilder";
+import { ClinicalFormsBuilder } from "./ClinicalFormsBuilder";
 
 const STATION_CATEGORIES = [
   { value: "paraclinic", label: "پاراکلینیک" },
@@ -34,6 +35,8 @@ const STATION_CATEGORIES = [
 ] as const;
 
 type AdminSection = "kpi" | "pathways" | "rooms" | "staff" | "forms";
+
+type FormsTab = "preadmit" | "clinical";
 
 interface AdminProfileProps {
   snapshot: ClinicSnapshot;
@@ -57,6 +60,9 @@ export function AdminProfile({ snapshot, onAction, busy, initialSection = "kpi",
   const [section, setLocalSection] = useState<AdminSection>(initialSection);
   const setSection = (next: AdminSection) => { setLocalSection(next); onSectionChange?.(next); };
   const [savedNotice, setSavedNotice] = useState("");
+  const [formsTab, setFormsTab] = useState<FormsTab>("preadmit");
+  const clinicId =
+    snapshot.platform.clinics.find((c) => c.isCurrentTenant)?.id ?? snapshot.platform.clinics[0]?.id ?? "";
 
   // Pathway Builder State
   const [editingPathwayId, setEditingPathwayId] = useState<number | null>(null);
@@ -865,7 +871,33 @@ export function AdminProfile({ snapshot, onAction, busy, initialSection = "kpi",
 
         {/* ================= 4. STAFF & ROLE MANAGEMENT ================= */}
         {section === "forms" && (
-          <AdminFormsBuilder snapshot={snapshot} onAction={onAction} busy={busy} />
+          <div className="space-y-4">
+            <div className="flex flex-wrap gap-2 border-b border-slate-100 pb-2">
+              <button
+                type="button"
+                onClick={() => setFormsTab("preadmit")}
+                className={`rounded-lg px-3 py-1.5 text-xs font-bold ${
+                  formsTab === "preadmit" ? "bg-sky-600 text-white" : "bg-slate-100 text-slate-700"
+                }`}
+              >
+                پیش‌پذیرش
+              </button>
+              <button
+                type="button"
+                onClick={() => setFormsTab("clinical")}
+                className={`rounded-lg px-3 py-1.5 text-xs font-bold ${
+                  formsTab === "clinical" ? "bg-sky-600 text-white" : "bg-slate-100 text-slate-700"
+                }`}
+              >
+                بالینی کلینیک
+              </button>
+            </div>
+            {formsTab === "preadmit" ? (
+              <AdminFormsBuilder snapshot={snapshot} onAction={onAction} busy={busy} />
+            ) : (
+              <ClinicalFormsBuilder clinicId={clinicId} asClinicAdmin />
+            )}
+          </div>
         )}
 
         {section === "staff" && (

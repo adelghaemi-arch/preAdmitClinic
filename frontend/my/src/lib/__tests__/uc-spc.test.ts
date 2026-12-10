@@ -51,9 +51,8 @@ describe("UC-SPC-04", () => {
 });
 
 describe("UC-SPC-05", () => {
-  it("در v1 صفحات clinical از ناوبری specialist حذف می‌شوند", () => {
+  it("در v1 صفحات قدیمی clinical از ناوبری specialist حذف می‌شوند", () => {
     const pages = allowedPagesFor("specialist");
-  // سطح v1 صفحات تشخیصی بالینی را از NON_V1_PAGES کنار می‌گذارد
     for (const clinical of ["clinical", "clinical-notes", "clinical-complete"] as const) {
       expect(NON_V1_PAGES).toContain(clinical);
       expect(pages).not.toContain(clinical);
@@ -62,11 +61,34 @@ describe("UC-SPC-05", () => {
 });
 
 describe("UC-SPC-06", () => {
-  it("ROLE_NAV خام بالینی دارد؛ roleNavFor v1 فقط dashboard و records", () => {
+  it("مطب v1: dashboard + clinical-forms + records", () => {
     const rawPages = ROLE_NAV.specialist.groups.flatMap((g) => g.pages);
-    expect(rawPages).toContain("clinical");
+    expect(rawPages).toContain("clinical-forms");
+    expect(rawPages).not.toContain("clinical-notes");
     const filtered = roleNavFor("specialist").groups.flatMap((g) => g.pages);
     expect(filtered).toContain("records");
+    expect(filtered).toContain("clinical-forms");
+    expect(filtered).toContain("dashboard");
     expect(filtered).not.toContain("clinical");
+  });
+});
+
+describe("UC-SPC-17", () => {
+  it("clinical-forms در ناوبری فعال متخصص است", () => {
+    expect(allowedPagesFor("specialist")).toContain("clinical-forms");
+  });
+
+  it("برچسب dashboard فهرست بیماران است نه لیست انتظار صف", () => {
+    expect(ROLE_NAV.specialist.labels?.dashboard).toBe("فهرست بیماران");
+    expect(ROLE_NAV.specialist.labels?.dashboard).not.toContain("انتظار");
+  });
+});
+
+describe("UC-SPC-14 sources", () => {
+  it("منابع clinical در رجیستری FE تأیید شده‌اند", async () => {
+    const { APPROVED_SOURCE_IDS } = await import("@/features/report-builder/types");
+    expect(APPROVED_SOURCE_IDS).toContain("patient.clinical_form_responses");
+    expect(APPROVED_SOURCE_IDS).toContain("patient.open_visit_meta");
+    expect(APPROVED_SOURCE_IDS).toContain("patient.form_responses");
   });
 });

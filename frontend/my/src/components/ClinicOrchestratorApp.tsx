@@ -109,12 +109,15 @@ import { PatientWorkspace } from "./PatientWorkspace";
 import { PatientMobileProfile } from "./PatientMobileProfile";
 import { ReceptionProfile } from "./ReceptionProfile";
 import { SpecialistProfile } from "./SpecialistProfile";
+import { ClinicalFormWorkspace } from "./ClinicalFormWorkspace";
+import { ClinicalFormsBuilder } from "./ClinicalFormsBuilder";
 import { ParaclinicProfile } from "./ParaclinicProfile";
 import { AdminProfile } from "./AdminProfile";
 import { CorporateContractsHub } from "./CorporateContractsHub";
 import { CorporateSupervisorPanel } from "./CorporateSupervisorPanel";
 import { AdminRuleLibrary } from "./AdminRuleLibrary";
 import { ClinicSettingsPanel } from "./ClinicSettingsPanel";
+import { AdminReportTemplatesPanel } from "@/features/report-builder/AdminReportTemplatesPanel";
 import { setRequestRole } from "@/lib/role-context";
 import { ActiveSessionsPanel } from "@/components/ActiveSessionsPanel";
 import { signOut } from "@/lib/auth";
@@ -172,6 +175,7 @@ const PAGE_ICONS: Record<AppPage, LucideIcon> = {
   queues: SlidersHorizontal,
   alerts: BellRing,
   clinical: Stethoscope,
+  "clinical-forms": FileHeart,
   "clinical-notes": ClipboardList,
   "clinical-complete": CheckCheck,
   diagnostics: FlaskConical,
@@ -192,6 +196,7 @@ const PAGE_ICONS: Record<AppPage, LucideIcon> = {
   "clinic-settings": Hospital,
   "supervisor-roster": Users,
   reports: ChartNoAxesCombined,
+  "report-templates": FileText,
   pathways: GitBranch,
   rooms: Hospital,
   team: ShieldCheck,
@@ -436,6 +441,11 @@ export function ClinicOrchestratorApp({ initialSnapshot, user: initialUser, init
       const adminClinicMutations = new Set([
         "CREATE_CONTRACT",
         "UPDATE_CONTRACT",
+        "SYNC_HIS_INSURANCES",
+        "LINK_CONTRACT_HIS_INSURANCE",
+        "SYNC_CONTRACT_MEMBERS_FROM_HIS_INSURANCE",
+        "LIST_HIS_PATIENTS",
+        "APPLY_HIS_PATIENTS",
         "SET_CONTRACT_STATUS",
         "IMPORT_CONTRACT_MEMBERS",
         "UPDATE_CONTRACT_SUPERVISOR",
@@ -608,9 +618,16 @@ export function ClinicOrchestratorApp({ initialSnapshot, user: initialUser, init
           throw new Error("عنوان قرارداد و نام سازمان را وارد کنید.");
         }
         const defaultPathwayCode = String(payload.defaultPathwayCode ?? "").trim() || "CORP_MEN_LT40";
+        const hisInsuranceExternalId = String(payload.hisInsuranceExternalId ?? "").trim() || null;
         const created = await apiFetch<{ id: string }>(`/api/contracts?clinicId=${encodeURIComponent(clinic.id)}`, {
           method: "POST",
-          body: { title, organizationName, code: null, defaultPathwayCode: defaultPathwayCode },
+          body: {
+            title,
+            organizationName,
+            code: null,
+            defaultPathwayCode: defaultPathwayCode,
+            hisInsuranceExternalId,
+          },
         });
         const firstName =
           String(payload.supervisorFirstName ?? "").trim() ||
@@ -675,6 +692,72 @@ export function ClinicOrchestratorApp({ initialSnapshot, user: initialUser, init
         setSnapshot(snap);
         if (!quiet) setToast({ text: "قرارداد به‌روزرسانی شد." });
         return { ok: true, snapshot: snap };
+      }
+      if (action === "SYNC_HIS_INSURANCES") {
+        const clinic = await apiFetch<{ id: string }>("/api/clinics/current");
+        const { syncHisInsurances, fetchHisInsurances } = await import("@/lib/api/contracts");
+        const result = await syncHisInsurances(clinic.id);
+        const items = await fetchHisInsurances(clinic.id, false);
+        if (!quiet) setToast({ text: `کاتالوگ بیمه همگام شد (${result.upserted} به‌روز).` });
+        return { ok: true, result, items };
+      }
+      if (action === "LINK_CONTRACT_HIS_INSURANCE") {
+        const serverId = String(payload.contractServerId ?? "").trim();
+        if (!serverId) throw new Error("شناسه سرور قرارداد یافت نشد؛ صفحه را تازه کنید.");
+        const raw = payload.hisInsuranceExternalId;
+        const hisInsuranceExternalId =
+          raw === null || raw === undefined ? null : String(raw).trim() || null;
+        const { linkContractHisInsurance } = await import("@/lib/api/contracts");
+        await linkContractHisInsurance(serverId, hisInsuranceExternalId);
+        const snap = await loadWorkspaceSnapshot();
+        setSnapshot(snap);
+        if (!quiet) {
+          setToast({
+            text: hisInsuranceExternalId ? "قرارداد به بیمه بیمارستان وصل شد." : "پیوند بیمه قطع شد.",
+          });
+        }
+        return { ok: true, snapshot: snap };
+      }
+      if (action === "SYNC_CONTRACT_MEMBERS_FROM_HIS_INSURANCE") {
+        const serverId = String(payload.contractServerId ?? "").trim();
+        if (!serverId) throw new Error("شناسه سرور قرارداد یافت نشد؛ صفحه را تازه کنید.");
+        const { syncContractMembersFromHisInsurance } = await import("@/lib/api/contracts");
+        try {
+          const result = await syncContractMembersFromHisInsurance(serverId);
+          if (!quiet) {
+            setToast({
+              text: `Staging: ${result.upserted} ردیف · ${result.matched} تطبیق · ${result.unmatched} بدون تطبیق`,
+            });
+          }
+          return { ok: true, result };
+        } catch (err) {
+          const msg = err instanceof Error ? err.message : "همگام بیماران بیمه ناموفق بود.";
+          throw new Error(msg);
+        }
+      }
+      if (action === "LIST_HIS_PATIENTS") {
+        const serverId = String(payload.contractServerId ?? "").trim();
+        if (!serverId) throw new Error("شناسه سرور قرارداد یافت نشد؛ صفحه را تازه کنید.");
+        const { fetchHisPatients } = await import("@/lib/api/contracts");
+        const items = await fetchHisPatients(serverId);
+        return { ok: true, items };
+      }
+      if (action === "APPLY_HIS_PATIENTS") {
+        const serverId = String(payload.contractServerId ?? "").trim();
+        if (!serverId) throw new Error("شناسه سرور قرارداد یافت نشد؛ صفحه را تازه کنید.");
+        const stagingIds = Array.isArray(payload.stagingIds)
+          ? payload.stagingIds.map((x: unknown) => String(x))
+          : [];
+        const { applyHisPatients } = await import("@/lib/api/contracts");
+        const result = await applyHisPatients(serverId, stagingIds);
+        const snap = await loadWorkspaceSnapshot();
+        setSnapshot(snap);
+        if (!quiet) {
+          setToast({
+            text: `اعمال به رستر: ${result.applied} موفق، ${result.rejected} رد.`,
+          });
+        }
+        return { ok: true, snapshot: snap, result };
       }
       if (action === "SET_CONTRACT_STATUS") {
         // UC-ADM-24 — تأیید تاکیدی در UI؛ اینجا فقط وضعیت را می‌نویسد
@@ -1909,14 +1992,22 @@ export function ClinicOrchestratorApp({ initialSnapshot, user: initialUser, init
           documents = [];
         }
         const merged = mergeSpecialistChart(chart, formResponse, documents);
+        const patientDto = merged.patient;
         setSnapshot((prev) => {
           const others = prev.patients.filter(
-            (p) => p.serverId !== serverId && p.id !== merged.id
+            (p) => p.serverId !== serverId && p.id !== patientDto.id
           );
-          return { ...prev, patients: [...others, merged] };
+          return { ...prev, patients: [...others, patientDto] };
         });
-        if (!quiet) setToast({ text: `پرونده «${merged.fullName}» بارگذاری شد.` });
-        return { ok: true, patientId: merged.id, serverId, patient: merged };
+        if (!quiet) setToast({ text: `پرونده «${patientDto.fullName}» بارگذاری شد.` });
+        return {
+          ok: true,
+          patientId: patientDto.id,
+          serverId,
+          patient: patientDto,
+          openClinicalVisitId: merged.openClinicalVisitId,
+          clinicalSummaries: merged.clinicalSummaries,
+        };
       }
       if (action === "RESET_MOCK_DATA") {
         throw new Error(
@@ -1997,7 +2088,14 @@ export function ClinicOrchestratorApp({ initialSnapshot, user: initialUser, init
   };
 
   const receptionSection = current === "admission" ? "checkin" : current === "queues" ? "queue" : current === "alerts" ? "alerts" : "flow";
-  const specialistSection = current === "clinical-notes" ? "notes" : current === "clinical-complete" ? "complete" : "brief";
+  // alias صفحات قدیمی مطب → clinical-forms (منبع حقیقت مستندسازی)
+  const specialistClinicalAlias =
+    current === "clinical" || current === "clinical-notes" || current === "clinical-complete";
+  useEffect(() => {
+    if (role === "specialist" && specialistClinicalAlias) {
+      navigate("clinical-forms", activeId || undefined);
+    }
+  }, [role, specialistClinicalAlias, activeId, navigate]);
   const paraclinicSection = current === "diagnostics-tracker" ? "tracker" : current === "diagnostics-upload" ? "upload" : "queue";
   const adminSection = current === "pathways" ? "pathways" : current === "rooms" ? "rooms" : current === "team" ? "staff" : current === "forms" ? "forms" : "kpi";
   const platformSection: PlatformSection =
@@ -2332,18 +2430,43 @@ export function ClinicOrchestratorApp({ initialSnapshot, user: initialUser, init
             />
           )}
 
-          {["clinical", "clinical-notes", "clinical-complete"].includes(current) && (
-            <SpecialistProfile
-              key={`${current}-${activeId}`}
-              snapshot={snapshot}
-              initialPatientId={activeId || undefined}
-              onSwitchToPatientMobile={openPatient}
-              onAction={act}
-              busy={busy}
-              initialSection={specialistSection}
-              embedded={role !== "admin"}
-              sessionUserId={user.id}
-            />
+          {(current === "clinical-forms" || specialistClinicalAlias) && role === "specialist" && (
+            activePatient?.serverId ? (
+              <ClinicalFormWorkspace
+                key={`clinical-ws-${activePatient.id}`}
+                clinicId={
+                  snapshot.platform.clinics.find((c) => c.isCurrentTenant)?.id ??
+                  snapshot.platform.clinics[0]?.id ??
+                  ""
+                }
+                patient={activePatient}
+              />
+            ) : (
+              <div className="space-y-4">
+                {!activePatient?.serverId && activePatient && (
+                  <div className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-xs text-amber-900">
+                    برای صف فرم بالینی، پرونده باید شناسه سرور داشته باشد. از «پرونده سلامتجو» بیمار پذیرش‌شده را انتخاب کنید.
+                  </div>
+                )}
+                {!activePatient && (
+                  <div className="rounded-xl border border-slate-200 bg-white p-4 text-xs text-slate-600">
+                    برای تکمیل فرم روی بیمار، ابتدا از{" "}
+                    <button type="button" className="font-bold text-teal-700" onClick={() => navigate("records")}>
+                      پرونده سلامتجو
+                    </button>{" "}
+                    یک بیمار انتخاب کنید. یا فرم‌های اختصاصی خود را در پایین طراحی کنید.
+                  </div>
+                )}
+                <ClinicalFormsBuilder
+                  clinicId={
+                    snapshot.platform.clinics.find((c) => c.isCurrentTenant)?.id ??
+                    snapshot.platform.clinics[0]?.id ??
+                    ""
+                  }
+                  asClinicAdmin={false}
+                />
+              </div>
+            )
           )}
 
           {["diagnostics", "diagnostics-tracker", "diagnostics-upload"].includes(current) && role === "platform" && (
@@ -2441,6 +2564,16 @@ export function ClinicOrchestratorApp({ initialSnapshot, user: initialUser, init
 
           {current === "clinic-settings" && (
             <ClinicSettingsPanel snapshot={snapshot} onAction={execute} busy={busy} />
+          )}
+
+          {current === "report-templates" && (
+            <AdminReportTemplatesPanel
+              clinicId={
+                snapshot.platform.clinics.find((c) => c.isCurrentTenant)?.id ??
+                snapshot.platform.clinics[0]?.id ??
+                ""
+              }
+            />
           )}
 
           {current === "supervisor-roster" && (

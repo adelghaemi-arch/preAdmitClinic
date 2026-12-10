@@ -765,8 +765,23 @@ export interface PatientFullDto {
   /** itinerary خوداظهاری مسیر پس از پیش‌پذیرش (جدا از صف) */
   pathwayItinerary?: PathwayItineraryStationDto[];
   clinicalNotes: ClinicalNoteDto[];
+  /** خلاصه پاسخ‌های visit باز از chart (بدون answers کامل) — UC-SPC-15 */
+  clinicalChartSummaries?: ClinicalChartSummaryDto[];
+  openClinicalVisitId?: string | null;
   paraclinicResults: ParaclinicResultDto[];
   alerts: PatientAlertDto[];
+}
+
+/** خلاصه سبک برای brief مطب؛ هم‌تراز ClinicalChartSummaryApi */
+export interface ClinicalChartSummaryDto {
+  responseId: string;
+  formId: string;
+  formTitle: string;
+  formCode: string;
+  authorUserId: string;
+  status: string;
+  submittedAt?: string | null;
+  filledCount: number;
 }
 
 export interface CompanionLinkDto {
@@ -948,6 +963,11 @@ export interface CorporateContract {
   members: ContractMember[];
   /** تعداد اعضا از API لیست — بدون لود کامل members */
   memberCount?: number;
+  /** شناسه دیتابیس بیمه HIS؛ بدون آن pull بیمارستانی قفل است */
+  hisInsuranceExternalId?: string | null;
+  /** کد نمایشی اختیاری (یکتا نیست) */
+  hisInsuranceCode?: string | null;
+  hisInsuranceTitle?: string | null;
   createdAt: string;
 }
 

@@ -454,8 +454,13 @@ input[type="hidden"].app-field--readonly,
 @media print {
   @page { size: A4; margin: 12mm; }
   body * { visibility: hidden; }
-  #printable-emr-sheet, #printable-emr-sheet * { visibility: visible; }
-  #printable-emr-sheet { position: absolute; inset: 0; width: 100%; background: white !important; padding: 0 !important; box-shadow: none !important; border: none !important; overflow: visible !important; }
+  /* legacy Owner + گزارش قالبی پزشک — idها جدا تا تداخل modal نداشته باشند */
+  #printable-emr-sheet, #printable-emr-sheet *,
+  #printable-report-sheet, #printable-report-sheet * { visibility: visible; }
+  #printable-emr-sheet, #printable-report-sheet {
+    position: absolute; inset: 0; width: 100%; background: white !important; padding: 0 !important;
+    box-shadow: none !important; border: none !important; overflow: visible !important;
+  }
   .no-print, .app-sidebar, .app-topbar { display: none !important; }
-  #printable-emr-sheet > div { break-inside: avoid; }
+  #printable-emr-sheet > div, #printable-report-sheet > div { break-inside: avoid; }
 }

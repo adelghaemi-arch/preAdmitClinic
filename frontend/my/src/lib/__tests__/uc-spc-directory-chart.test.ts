@@ -111,11 +111,14 @@ describe("UC-SPC-04 / UC-SPC-06", () => {
       },
     ];
     const merged = mergeSpecialistChart(chart, fr, docs);
-    expect(merged.intakeCompleted).toBe(true);
-    expect(merged.hasPortrait).toBe(true);
-    expect(merged.formResponses).toHaveLength(1);
-    expect(merged.intakeDocuments).toHaveLength(1);
-    expect(merged.intakeDocuments?.[0].files[0].fileName).toBe("cbc.pdf");
+    expect(merged.patient.intakeCompleted).toBe(true);
+    expect(merged.patient.hasPortrait).toBe(true);
+    expect(merged.patient.formResponses).toHaveLength(1);
+    expect(merged.patient.intakeDocuments).toHaveLength(1);
+    expect(merged.patient.intakeDocuments?.[0].files[0].fileName).toBe("cbc.pdf");
+    expect(merged.clinicalSummaries).toEqual([]);
+    expect(merged.patient.clinicalChartSummaries).toEqual([]);
+    expect(merged.patient.openClinicalVisitId ?? null).toBeNull();
   });
 });
 

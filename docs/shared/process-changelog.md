@@ -9,6 +9,125 @@
 
 # Changelog فرایندی
 
+## ۱۴۰۵/۰۹/۱۹ — برند نفس در اسناد HIS/PACS
+
+- متن تحویلی و پیوست داخلی: «نفس» به‌جای «نبض»؛ پیشنهاد نام SP: `usp_nafas_*`.
+
+## ۱۴۰۵/۰۹/۱۹ — اصطلاح «کد اختصاصی» به‌جای کد نمایشی در اسناد HIS
+
+- در راهنما و فهرست خروجی‌ها: ستون اختیاری کد = **کد اختصاصی** طرف بیمارستان (نه کد نمایشی).
+
+## ۱۴۰۵/۰۹/۱۹ — فهرست‌های پایه جدا (بدون بستهٔ کاتالوگ متمرکز)
+
+- هر مفهوم (نوع مرکز، بخش، تخصص، پزشک، خدمت، آزمایش، دارو، نوع تصویر، …) عنوان و جدول جزئیات مستقل.
+- تکرار ستون شناسه/عنوان/کد/فعال بین فهرست‌ها مجاز است؛ دیگر «کاتالوگ یکجا» نداریم.
+
+## ۱۴۰۵/۰۹/۱۹ — تفکیک کاتالوگ‌های تعاریف پایه HIS (§۲)
+
+- سند درخواست داده: بخش ۲ به جداول جدا (نوع مرکز، بخش، تخصص، پزشک، گروه/خدمت، گروه/آزمایش، گروه/دارو، نوع تصویر).
+- ستون‌های پایه همه: شناسه دیتابیس + عنوان + کد اختیاری + فعال؟؛ فیلد اضافه اختیاری و مپ بعدی.
+
+## ۱۴۰۵/۰۹/۱۹ — مپینگ عمومی مفاهیم انتخابی HIS
+
+- `HisExternalValueMap` برای همهٔ مفاهیم انتخابی: `gender` / `marital_status` / `job_category` / `department`.
+- `IHisValueMapResolver` + ستون‌های `*Nabz` روی staging؛ Apply فقط مقدار مپ‌شده را به رستر می‌نویسد.
+- مترادف‌های شناخته‌شده (جنسیت/تاهل/رده) خودکار در مپینگ یاد گرفته می‌شوند؛ بقیه فقط با ردیف مپینگ.
+
+## ۱۴۰۵/۰۹/۱۹ — Staging بیماران HIS + گیت تکمیل (UC-ADM-33/35)
+
+- Sync بیماران فقط `HisPatientStaging` را پر می‌کند؛ رستر مستقیم ساخته نمی‌شود.
+- موبایل و جنسیت در فید HIS اختیاری؛ اکسل/دستی همچنان اجباری.
+- UC-ADM-35: Apply جدا با گیت تکمیل (نام، کدملی، موبایل، جنسیت)؛ `Source=his`.
+- تطبیق کدملی + مغایرت JSON؛ SMS و پذیرش روی عضو ناقص مسدود.
+- Migration: `AddHisPatientStaging`.
+
+## ۱۴۰۵/۰۹/۱۹ — تاریخ تولد اختیاری + مپینگ جنسیت HIS
+
+- UC-ADM-33: `BirthDate` اختیاری (میلادی یا شمسی خام)؛ دیگر پیش‌فرض ۱۹۹۰ ساخته نمی‌شود.
+- جنسیت خام HIS در `HisExternalValueMap` (DomainKey=`gender`) به کد نبض (`مرد`/`زن`) مپ می‌شود؛ مترادف‌های شناخته‌شده خودکار upsert می‌شوند.
+- Migration: `AddHisExternalValueMap`.
+- فرانت: تولد در ثبت دستی/اکسل دیگر اجباری نیست (UC-ADM-04).
+
+## ۱۴۰۵/۰۹/۱۹ — کاتالوگ بیمه HIS → پیوند قرارداد → همگام بیمار
+
+- UC-ADM-32: همگام فهرست بیمه‌ها از HIS به کاتالوگ کلینیک.
+- ملاک یکتا: `ExternalId` (شناسه دیتابیس HIS)؛ `Code` اختیاری؛ `IsActive` هر sync بازنویسی می‌شود.
+- UC-ADM-01/22/34: قرارداد بدون پیوند مجاز؛ اتصال با ExternalId؛ یک ExternalId روی یک قرارداد Active.
+- UC-ADM-33: همگام بیماران با فیلتر ExternalId؛ بدون پیوند → قفل؛ فقط ردیف‌های فعال.
+- اسناد: در همه فیدها شناسه دیتابیس + وضعیت فعال اجباری.
+- دامنه: `HisInsurance.ExternalId` + `CorporateContract.HisInsuranceExternalId`.
+
+## ۱۴۰۵/۰۹/۱۹ — مشخصات درخواست داده HIS/LIS/PACS (ورود→ترخیص بالینی)
+
+- سه سند مشخصات بدون تغییر رفتار کد برای تحویل به تیم بیمارستان: راهنمای کوتاه، بستهٔ یکجا، فقط-PACS.
+- دامنه: جریان چکاپ/پایش از ورود تا ترخیص بالینی؛ مالی خارج از اسکوپ؛ تحویل View/SP per موضوع.
+- نگارش مخاطب‌محور: برای هر موضوع فقط **هدف**، **فیلترهایی که ما می‌فرستیم**، **خروجی که شما می‌دهید** (بدون شلوغی نگاشت داخلی نبض).
+- متن تحویلی به HIS/PACS فقط با اصطلاحات بیمارستان؛ جدول نگاشت داخلی نبض در پیوست «به بیمارستان داده نشود».
+- مسیرها: `docs/shared/integration-id-map-and-glossary.md`، `integration-data-request-his-pacs.md`، `integration-data-request-pacs-only.md`.
+
+## ۱۴۰۵/۰۹/۱۶ — فاز ۲ UX Clinical: override مخاطب + تخصص نرم
+
+- UC-SPC-19: `FormResponse.IncludeAudienceHidden`؛ hydrate/save و دکمه «نمایش بخش‌های مخفی برای این ویزیت»؛ PreAdmit/`FormAudienceEvaluator` سراسری دست‌نخورده.
+- UC-SPC-20 / UC-ADM-31: `User.SpecialtyCode` + `FormDefinition.SpecialtyTagsJson`؛ صف با ترتیب Audience→Score→Specialty→SortOrder؛ تگ seed `gp`/`cardio`.
+- Migration `AddClinicalSpecialtyAndOverride`؛ parser بسته `specialtyTags` را می‌خواند.
+- غنی‌سازی کامل UMLS روی همهٔ آیتم‌های visit_* همچنان تدریجی است (اولویت hydrate snomed/loinc برقرار).
+
+## ۱۴۰۵/۰۹/۱۶ — قالب‌های ویزیت عدل در موتور Clinical
+
+- چهار فرم `visit_health_v1` / `visit_ecg_v1` / `visit_exercise_v1` / `visit_echo_v1` از `docs/forms/visit` به `clinical-form-catalog.seed.json` و seed استارت API (`Kind=Clinical`).
+- کُدگذاری آیتم‌ها با UMLS/SNOMED/LOINC/ICD روی همان `CodingJson` مشترک؛ بخش‌های زنان/تناسلی مردان/پستان با `visibilityRules` جنس.
+- `FormConceptCoding` آرایه‌های JSON را برای hydrate می‌خواند؛ `ClinicalFormService.ImportPackageAsync` برای پکیج کلینیک.
+- UC-SPC-18 / UC-ADM-30؛ نگاشت تخصص→فرم و override عمدی آیتم مخفی عمداً خارج از این موج.
+- بازتولید کاتالوگ: `python scripts/build_clinical_visit_catalog.py`.
+
+## ۱۴۰۵/۰۹/۱۲ — رفع بن‌بست UX چاپ گزارش قالبی
+
+- دکمهٔ چاپ به toolbar داخل `ReportViewer` منتقل شد (دیگر پشت overlay نیست).
+- helper مشترک `print-report-sheet.ts`؛ حذف چاپ از نوار `SpecialistReportRunner`.
+- کاتالوگ SMK-API-SPC-14؛ smoke روی `code=emr-basic`.
+
+## ۱۴۰۵/۰۹/۱۲ — بستن بدهی فاز ۳ (چاپ / EF / demock / تست)
+
+- چاپ قالبی: جزیره `#printable-report-sheet` + iframe (جدا از `#printable-emr-sheet` Owner).
+- `ListVisitResponsesAsync` / peer: `ThenInclude(Form.Items)` برای برچسب سؤالات روی SQL.
+- demock کامل `SpecialistProfile`: حذف notes/complete/handlers مرده؛ dashboard=فهرست+brief.
+- تست: Nc visitId، validate JSON `emr-basic-v2`، smoke `POST /api/report-executions`.
+
+## ۱۴۰۵/۰۹/۱۲ — فاز ۳ حلقه بالینی→گزارش EMR
+
+- منابع جدید گزارش: `patient.clinical_form_responses` و `patient.open_visit_meta` (ACL فقط Specialist؛ جدا از PreAdmit).
+- پارامتر اختیاری `visitId`؛ پیش‌فرض visit باز؛ بدون visit → clinical خالی.
+- seed قالب `emr-basic-v2` با بلوک `clinical.answers`؛ `emr-basic` قبلی دست‌نخورده.
+- demock مطب: حذف تب notes/فراخوان/فیلتر صف؛ dashboard = فهرست بیماران؛ CTA به clinical-forms (UC-SPC-17).
+- چاپ A4 از `ReportViewer` برای نقش‌های دارای `report-executions`؛ Owner/همراه روی `PrintableEmrReport` legacy.
+- چشم‌انداز روزمراجعه/پذیرش/دکمه ۳ثانیه در `docs/processes/future/README.md` ثبت شد (بدون پیاده‌سازی).
+
+## ۱۴۰۵/۰۹/۱۲ — گزارش‌ساز قالب‌محور قطعی EMR (Patient)
+
+- موجودیت `ReportTemplate` + API `/api/report-templates` و `/api/report-executions`؛ هسته قطعی بدون LLM.
+- ادمین/پلتفرم: ایجاد/ویرایش/انتشار قالب ساختاریافته (UC-ADM-28/29)؛ صفحهٔ nav `report-templates`.
+- پزشک: اجرای قالب Published روی پرونده (UC-SPC-14)؛ stub فقط برچسب غیرفعال.
+- **لیست قالب:** `GET /api/report-templates` برای Specialist هم باز است ولی همیشه فقط Published (جلوگیری از 403 در کمبو اجرا).
+- seed قالب Published نمونه `emr-basic` برای دمو/اسموک پزشک.
+- ACL منبع: پاسخ فرم و مدارک فقط Specialist؛ Admin پیش‌نمایش بدون bypass chart.
+- ممیزی: `REPORT_TEMPLATE_UPSERT` / `REPORT_TEMPLATE_PUBLISH` / `REPORT_EXECUTE`.
+- چاپ ثابت `PrintableEmrReport` و صفحهٔ `reports` عملکردی دست‌نخورده ماندند.
+
+## ۱۴۰۵/۰۹/۱۱ — فاز ۲ یکپارچه‌سازی مطب با فرم بالینی
+
+- nav متخصص v1: `dashboard` + `clinical-forms` + `records`؛ alias صفحات قدیمی notes/complete به clinical-forms.
+- `POST /api/clinical-forms/visits/{id}/close` (UC-SPC-16)؛ ویزیت جدید فقط با EnsureOpen دستی.
+- `PatientChartDto` + خلاصه پاسخ‌های visit باز (UC-SPC-15)؛ یادداشت آزاد در API بازنشسته (UC-SPC-17).
+- ClinicalFormsBuilder با TerminologyConceptPicker؛ تب تکمیل/طراحی در workspace.
+
+## ۱۴۰۵/۰۹/۱۱ — فرم بالینی پزشک/کلینیک (جدا از پیش‌پذیرش)
+
+- دامنهٔ جدید `Kind=Clinical` روی `FormDefinition` + `ClinicalVisit` + `PatientConceptValue`؛ API جدا `/api/clinical-forms`.
+- پزشک: طراحی فرم اختصاصی، صف اولویت‌دار مخاطب (انتخاب دستی)، draft/submit در visit، مشاهدهٔ پاسخ همکاران، فراخوانی قالب مثل کپی برگه (UC-SPC-07…13).
+- ادمین/پلتفرم: فرم بالینی سطح کلینیک (UC-ADM-27).
+- محافظ ضدتداخل: همهٔ مسیرهای intake/package/chart پیش‌پذیرش فقط `Kind=PreAdmit`؛ clinical هرگز `IntakeCompleted` یا دموگرافیک Owner را عوض نمی‌کند.
+- hydrate بین‌فرمی از روی CodingJson (umls→snomed→loinc→icd10) در concept store.
+- سخت‌گیری بعدی همان روز: یکتایی کد با `Kind`؛ seed فقط PreAdmit؛ رد واضح کد رزرو پیش‌پذیرش برای فرم بالینی کلینیک.
 
 ## ۱۴۰۵/۰۹/۰۲ — bake فرانت به api.nafasmed.ir
 

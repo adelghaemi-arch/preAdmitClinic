@@ -25,6 +25,12 @@ public class CorporateContract : EntityBase
     public string? ApiKey { get; set; }
     public DateTime? LastApiSyncAt { get; set; }
     public string? DefaultPathwayCode { get; set; }
+    /// <summary>شناسهٔ دیتابیس بیمه در HIS پس از پیوند؛ بدون آن pull بیمارستانی قفل است.</summary>
+    public string? HisInsuranceExternalId { get; set; }
+    /// <summary>کد نمایشی بیمه در صورت وجود (یکتا نیست).</summary>
+    public string? HisInsuranceCode { get; set; }
+    /// <summary>عنوان snapshot بیمه در لحظهٔ پیوند برای نمایش قرارداد.</summary>
+    public string? HisInsuranceTitle { get; set; }
 
     public ContractSupervisor? Supervisor { get; set; }
     public ICollection<ContractMember> Members { get; set; } = new List<ContractMember>();

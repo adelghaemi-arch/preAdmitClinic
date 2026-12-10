@@ -28,7 +28,8 @@ public record FormPackageFormDto(
     string Code, string Title, int Version, string Status, int SortOrder, string? WarningText,
     string TargetAudienceJson,
     IReadOnlyList<FormPackageSectionDto> Sections,
-    IReadOnlyList<FormPackageItemDto> Items);
+    IReadOnlyList<FormPackageItemDto> Items,
+    string? SpecialtyTagsJson = null);
 public record FormPackageSectionDto(string Code, string Title, int SortOrder, string? TimeWindowHint, string? GuideText);
 public record FormPackageItemDto(
     string SectionCode, string Code, string LabelFa, string InputType, bool Required, int SortOrder,

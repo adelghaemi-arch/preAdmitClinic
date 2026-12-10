@@ -65,10 +65,35 @@ public interface IClinicStationRepository
     Task<int> SyncPathwayStationTitlesAsync(string roomCode, string titleFa, CancellationToken ct = default);
 }
 
+public interface IHisInsuranceRepository
+{
+    Task<List<HisInsurance>> ListByClinicAsync(Guid clinicId, bool activeOnly, CancellationToken ct = default);
+    Task<HisInsurance?> GetByClinicAndExternalIdAsync(Guid clinicId, string externalId, CancellationToken ct = default);
+    Task AddAsync(HisInsurance row, CancellationToken ct = default);
+}
+
+public interface IHisExternalValueMapRepository
+{
+    Task<HisExternalValueMap?> FindAsync(Guid clinicId, string domainKey, string externalValue, CancellationToken ct = default);
+    Task AddAsync(HisExternalValueMap row, CancellationToken ct = default);
+}
+
+public interface IHisPatientStagingRepository
+{
+    Task<HisPatientStaging?> GetByIdAsync(Guid id, CancellationToken ct = default);
+    Task<HisPatientStaging?> GetByClinicAndExternalIdAsync(Guid clinicId, string externalId, CancellationToken ct = default);
+    Task<List<HisPatientStaging>> ListByClinicAndInsuranceAsync(
+        Guid clinicId, string hisInsuranceExternalId, CancellationToken ct = default);
+    Task AddAsync(HisPatientStaging row, CancellationToken ct = default);
+}
+
 public interface IContractRepository
 {
     Task<CorporateContract?> GetByIdAsync(Guid id, bool includeMembers = false, CancellationToken ct = default);
     Task<List<CorporateContract>> ListByClinicAsync(Guid clinicId, CancellationToken ct = default);
+    /// <summary>قرارداد Active همان کلینیک که به این ExternalId بیمه وصل است (غیر از excludeContractId).</summary>
+    Task<CorporateContract?> FindActiveByHisInsuranceExternalIdAsync(
+        Guid clinicId, string hisInsuranceExternalId, Guid? excludeContractId = null, CancellationToken ct = default);
     Task<Dictionary<Guid, int>> CountMembersByContractIdsAsync(IReadOnlyList<Guid> contractIds, CancellationToken ct = default);
     Task<(List<ContractMember> Items, int TotalCount)> ListMembersPagedAsync(
         Guid contractId, int skip, int take, string? q, CancellationToken ct = default);
@@ -147,14 +172,39 @@ public interface IFormRepository
     Task<FormDefinition?> GetByIdAsync(Guid id, bool includeStructure = true, CancellationToken ct = default);
     Task<FormDefinition?> GetPublishedByCodeAsync(Guid clinicId, string code, CancellationToken ct = default);
     Task<FormDefinition?> GetByClinicAndCodeAsync(Guid clinicId, string code, bool includeStructure = true, CancellationToken ct = default);
-    Task<List<FormDefinition>> ListByClinicAsync(Guid clinicId, CancellationToken ct = default);
-    Task<List<FormDefinition>> ListByClinicWithStructureAsync(Guid clinicId, CancellationToken ct = default);
+    /// <summary>پیش‌فرض فقط PreAdmit تا فرم بالینی وارد intake نشود.</summary>
+    Task<List<FormDefinition>> ListByClinicAsync(Guid clinicId, FormKind kind = FormKind.PreAdmit, CancellationToken ct = default);
+    Task<List<FormDefinition>> ListByClinicWithStructureAsync(Guid clinicId, FormKind kind = FormKind.PreAdmit, CancellationToken ct = default);
     Task AddAsync(FormDefinition form, CancellationToken ct = default);
+    /// <summary>پاسخ پیش‌پذیرش (Author/Visit خالی).</summary>
     Task<FormResponse?> GetResponseAsync(Guid patientId, Guid formId, CancellationToken ct = default);
     Task AddResponseAsync(FormResponse response, CancellationToken ct = default);
     // درج صریح answer با state Added — جلوگیری از 409 روی ValueGenerated
     Task AddAnswerAsync(FormAnswer answer, CancellationToken ct = default);
     void RemoveAnswers(IEnumerable<FormAnswer> answers);
+}
+
+public interface IClinicalFormRepository
+{
+    Task<FormDefinition?> GetDefinitionAsync(Guid id, bool includeStructure = true, CancellationToken ct = default);
+    /// <summary>فرم بالینی کلینیک با کد (OwnerUserId null) — برای seed/import بسته.</summary>
+    Task<FormDefinition?> GetByClinicAndCodeAsync(Guid clinicId, string code, bool includeStructure = true, CancellationToken ct = default);
+    Task<List<FormDefinition>> ListClinicalCatalogAsync(Guid clinicId, Guid? specialistUserId, bool includePeerDrafts, CancellationToken ct = default);
+    Task AddDefinitionAsync(FormDefinition form, CancellationToken ct = default);
+    Task<ClinicalVisit?> GetOpenVisitAsync(Guid clinicId, Guid patientId, CancellationToken ct = default);
+    Task<ClinicalVisit?> GetVisitAsync(Guid visitId, CancellationToken ct = default);
+    Task AddVisitAsync(ClinicalVisit visit, CancellationToken ct = default);
+    /// <summary>پاسخ‌های همهٔ نویسندگان یک جلسه — برای chart summary.</summary>
+    Task<List<FormResponse>> ListVisitResponsesAsync(Guid visitId, CancellationToken ct = default);
+    Task<FormResponse?> GetClinicalResponseAsync(Guid patientId, Guid formId, Guid authorUserId, Guid visitId, CancellationToken ct = default);
+    Task<List<FormResponse>> ListVisitResponsesByAuthorAsync(Guid visitId, Guid authorUserId, CancellationToken ct = default);
+    Task<List<FormResponse>> ListPeerResponsesAsync(Guid patientId, Guid excludeAuthorUserId, Guid? visitId, CancellationToken ct = default);
+    Task AddResponseAsync(FormResponse response, CancellationToken ct = default);
+    Task AddAnswerAsync(FormAnswer answer, CancellationToken ct = default);
+    void RemoveAnswers(IEnumerable<FormAnswer> answers);
+    Task<PatientConceptValue?> GetConceptAsync(Guid patientId, string system, string conceptKey, CancellationToken ct = default);
+    Task<List<PatientConceptValue>> ListConceptsAsync(Guid patientId, CancellationToken ct = default);
+    Task AddConceptAsync(PatientConceptValue value, CancellationToken ct = default);
 }
 
 public interface IEvidenceRepository
@@ -204,6 +254,14 @@ public interface ISmsCampaignTemplateRepository
     Task<SmsCampaignTemplate?> GetByCodeAsync(string code, CancellationToken ct = default);
     Task<List<SmsCampaignTemplate>> ListAsync(bool activeOnly, CancellationToken ct = default);
     Task AddAsync(SmsCampaignTemplate template, CancellationToken ct = default);
+}
+
+public interface IReportTemplateRepository
+{
+    Task<ReportTemplate?> GetByIdAsync(Guid id, CancellationToken ct = default);
+    Task<ReportTemplate?> GetByClinicAndCodeAsync(Guid clinicId, string code, int? version = null, CancellationToken ct = default);
+    Task<List<ReportTemplate>> ListByClinicAsync(Guid clinicId, bool publishedOnly, CancellationToken ct = default);
+    Task AddAsync(ReportTemplate template, CancellationToken ct = default);
 }
 
 public interface IApiAbuseRepository

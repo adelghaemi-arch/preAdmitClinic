@@ -131,14 +131,24 @@ export function mapApiFormStructure(s: ApiFormStructure, sortOrder = 0): FormDef
   };
 }
 
+/** api/forms فقط Kind=PreAdmit برمی‌گرداند؛ اگر kind به payload اضافه شد، فیلتر دفاع دوم است */
+export function filterPreAdmitWorkspaceForms(forms: FormDefinition[]): FormDefinition[] {
+  return forms.filter((f) => {
+    const kind = (f as FormDefinition & { kind?: string }).kind;
+    return !kind || kind.toLowerCase() === "preadmit";
+  });
+}
+
 export async function fetchClinicForms(clinicId: string): Promise<FormDefinition[]> {
   const structures = await apiFetch<ApiFormStructure[]>(
     `/api/forms/structures?clinicId=${encodeURIComponent(clinicId)}`,
   );
-  return structures
-    .map((s, idx) => mapApiFormStructure(s, idx + 1))
-    .filter((f) => f.status !== "archived")
-    .sort((a, b) => a.sortOrder - b.sortOrder || a.code.localeCompare(b.code));
+  return filterPreAdmitWorkspaceForms(
+    structures
+      .map((s, idx) => mapApiFormStructure(s, idx + 1))
+      .filter((f) => f.status !== "archived")
+      .sort((a, b) => a.sortOrder - b.sortOrder || a.code.localeCompare(b.code))
+  );
 }
 
 export async function downloadFormPackageJson(clinicId: string): Promise<void> {

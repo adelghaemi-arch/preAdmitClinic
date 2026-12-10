@@ -68,6 +68,16 @@
 | UC-SPC-04 | UT-BE-SPC-04 | UT-FE-SPC-04 | — | اصلی | `backend/tests/Nabz.Infrastructure.Tests/UseCases/Specialist/UcSpc01_06_PatientChartTests.cs` | `frontend/my/src/lib/__tests__/uc-spc-directory-chart.test.ts` |
 | UC-SPC-05 | UT-BE-SPC-05 | UT-FE-SPC-05 | — | اصلی؛ **2a** draft پنهان؛ اولویت flags | `backend/tests/Nabz.Infrastructure.Tests/UseCases/Specialist/UcSpc01_06_PatientChartTests.cs` | `frontend/my/src/lib/__tests__/uc-spc-directory-chart.test.ts` |
 | UC-SPC-06 | UT-BE-SPC-06 | UT-FE-SPC-06 | — | اصلی؛ **2a** بدون مدرک/عکس | `backend/tests/Nabz.Infrastructure.Tests/UseCases/Specialist/UcSpc01_06_PatientChartTests.cs` | `frontend/my/src/lib/__tests__/uc-spc-directory-chart.test.ts` |
+| UC-SPC-07…13 | UT-BE-SPC-07…13 | UT-FE-SPC-09/11/12 | — | طراحی/انتشار/صف/draft/hydrate/peer/قالب؛ ضدتداخل intake | `…/Specialist/UcSpc07_13_ClinicalFormsTests.cs` | `frontend/my/src/lib/__tests__/uc-spc-clinical-forms.test.ts` |
+| UC-SPC-15…17 | UT-BE-SPC-15/16 | UT-FE-SPC-17 | SMK-API-SPC-16 | chart summaries؛ close visit؛ nav clinical-forms | `…/Specialist/UcSpc15_17_ClinicalUnifyTests.cs` | `frontend/my/src/lib/__tests__/uc-spc.test.ts` |
+| UC-SPC-18 / UC-ADM-30 | UT-BE-SPC-18 | UT-FE-SPC-18 | — | seed ویزیت Clinical؛ resolve آرایه CodingJson؛ visibility جنس | `…/Specialist/UcSpc18_VisitClinicalCatalogTests.cs` | `frontend/my/src/lib/__tests__/uc-spc-18.visit-clinical-catalog.test.ts` |
+| UC-SPC-19/20 · UC-ADM-31 | UT-BE-SPC-19/20 | UT-FE-SPC-20 | — | override IncludeAudienceHidden؛ صف specialtyMatch؛ تگ seed | `…/Specialist/UcSpc19_20_OverrideAndSpecialtyTests.cs` | `frontend/my/src/lib/__tests__/uc-spc-19-20.clinical-ux.test.ts` |
+| UC-ADM-32/33/34/35 | UT-BE-ADM-32 | UT-FE-ADM-32 | — | کاتالوگ بیمه؛ staging بیمار (موبایل/جنسیت اختیاری)؛ Apply با گیت تکمیل؛ یکتایی ExternalId | `…/Admin/UcAdm32_34_HisInsuranceTests.cs` | `frontend/my/src/lib/__tests__/uc-adm-32.his-insurance.test.ts` |
+| UC-SPC-14 (clinical src) | UT-BE-SPC-14-clin | UT-FE-SPC-14-src | SMK-API-SPC-14 | clinical_form_responses + Admin skip + empty visit | `…/Specialist/UcSpc14_ReportExecutionTests.cs` | `frontend/my/src/features/report-builder` / `uc-spc.test.ts` |
+| UC-SPC-14 | UT-BE-SPC-14 | UT-FE-SPC-14 | SMK-API-SPC-14 | اجرای گزارش قالبی؛ Draft رد؛ Admin skip؛ stub؛ چاپ در مودال | `…/Specialist/UcSpc14_ReportExecutionTests.cs` · `…/Smoke/ReportExecutionSmokeTests.cs` | `frontend/my/src/lib/__tests__/uc-spc-14-report-execution.test.ts` |
+| UC-ADM-27 | UT-BE-ADM-27 | — | — | فرم بالینی کلینیک؛ Specialist نمی‌تواند mutate کند | همان `UcSpc07_13_ClinicalFormsTests.cs` | — |
+| UC-ADM-28 | UT-BE-ADM-28 | UT-FE-ADM-28 | — | upsert Draft + رد منبع غیرمجاز + قفل Published | `…/Admin/UcAdm28_29_ReportTemplatesTests.cs` | `frontend/my/src/lib/__tests__/uc-adm-28-report-templates.test.ts` |
+| UC-ADM-29 | UT-BE-ADM-29 | — | — | publish + audit | همان `UcAdm28_29_ReportTemplatesTests.cs` | — |
 
 ---
 

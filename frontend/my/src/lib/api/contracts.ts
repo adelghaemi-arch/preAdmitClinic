@@ -35,6 +35,9 @@ export interface ApiContractDto {
   defaultPathwayCode?: string | null;
   pathwayRules?: ApiContractPathwayRuleDto[];
   partnerLogoStorageKey?: string | null;
+  hisInsuranceExternalId?: string | null;
+  hisInsuranceCode?: string | null;
+  hisInsuranceTitle?: string | null;
 }
 
 export interface ApiContractMemberDto {
@@ -224,8 +227,97 @@ export function mapApiContract(c: ApiContractDto, members: ApiContractMemberDto[
     smsLogs: [],
     members: members.map((m) => mapApiMember(m, id)),
     memberCount: c.memberCount ?? members.length,
+    hisInsuranceExternalId: c.hisInsuranceExternalId ?? null,
+    hisInsuranceCode: c.hisInsuranceCode ?? null,
+    hisInsuranceTitle: c.hisInsuranceTitle ?? null,
     createdAt: new Date().toISOString(),
   };
+}
+
+export interface ApiHisInsuranceDto {
+  id: string;
+  externalId: string;
+  code?: string | null;
+  title: string;
+  isActive: boolean;
+  lastSyncedAt?: string | null;
+}
+
+export async function fetchHisInsurances(clinicId: string, activeOnly = true): Promise<ApiHisInsuranceDto[]> {
+  const q = activeOnly ? "?activeOnly=true" : "?activeOnly=false";
+  return apiFetch<ApiHisInsuranceDto[]>(
+    `/api/clinics/${encodeURIComponent(clinicId)}/his-insurances${q}`
+  );
+}
+
+export async function syncHisInsurances(clinicId: string): Promise<{ upserted: number; deactivated: number }> {
+  return apiFetch(`/api/clinics/${encodeURIComponent(clinicId)}/his-insurances/sync`, { method: "POST" });
+}
+
+export async function linkContractHisInsurance(
+  contractServerId: string,
+  hisInsuranceExternalId: string | null
+): Promise<ApiContractDto> {
+  return apiFetch<ApiContractDto>(`/api/contracts/${encodeURIComponent(contractServerId)}/his-insurance`, {
+    method: "PUT",
+    body: { hisInsuranceExternalId },
+  });
+}
+
+export interface ApiHisPatientStagingDto {
+  id: string;
+  externalId: string;
+  firstName: string;
+  lastName: string;
+  nationalId?: string | null;
+  phoneRaw?: string | null;
+  genderRaw?: string | null;
+  genderNabz?: string | null;
+  birthDate?: string | null;
+  fatherName?: string | null;
+  maritalStatus?: string | null;
+  maritalStatusNabz?: string | null;
+  department?: string | null;
+  departmentNabz?: string | null;
+  jobCategory?: string | null;
+  jobCategoryNabz?: string | null;
+  personnelCode?: string | null;
+  isActive: boolean;
+  matchStatus: string;
+  matchedPersonId?: string | null;
+  matchedContractMemberId?: string | null;
+  discrepancyJson?: string | null;
+  lastSyncedAt?: string | null;
+  appliedAt?: string | null;
+  isApplyReady: boolean;
+  missingFields: string[];
+}
+
+export async function syncContractMembersFromHisInsurance(contractServerId: string): Promise<{
+  upserted: number;
+  matched: number;
+  unmatched: number;
+  inactive: number;
+  skipped: number;
+  rows: ApiHisPatientStagingDto[];
+}> {
+  return apiFetch(`/api/contracts/${encodeURIComponent(contractServerId)}/members/sync-from-his-insurance`, {
+    method: "POST",
+  });
+}
+
+export async function fetchHisPatients(contractServerId: string): Promise<ApiHisPatientStagingDto[]> {
+  return apiFetch(`/api/contracts/${encodeURIComponent(contractServerId)}/his-patients`);
+}
+
+export async function applyHisPatients(
+  contractServerId: string,
+  stagingIds: string[]
+): Promise<{ applied: number; rejected: number; results: Array<{ stagingId: string; status: string; reason?: string | null }> }> {
+  return apiFetch(`/api/contracts/${encodeURIComponent(contractServerId)}/his-patients/apply`, {
+    method: "POST",
+    body: { stagingIds },
+  });
 }
 
 export interface PagedMembersResult {

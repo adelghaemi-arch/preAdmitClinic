@@ -16,7 +16,9 @@ public record PlatformUserDto(
     string Mobile, string? NationalId, bool IsActive, IReadOnlyList<string> Roles,
     IReadOnlyList<UserContractSummaryDto> Contracts,
     /// <summary>پرونده Owner با OwnerUserId — برای hydrate GPS/شواهد در FE.</summary>
-    Guid? LinkedPatientId = null);
+    Guid? LinkedPatientId = null,
+    /// <summary>کد تخصص برای affinity صف بالینی (UC-ADM-31).</summary>
+    string? SpecialtyCode = null);
 public record AuditDto(Guid Id, DateTime At, string Actor, string Action, string Target, string? Detail);
 /// <summary>فلگ‌های پلتفرم — هم‌تراز FE؛ JSON خالی مثل «همه روشن به‌جز multiClinic» تفسیر می‌شود.</summary>
 public record FeatureFlagsDto(
@@ -42,7 +44,7 @@ public interface IPlatformService
     Task UpdateClinicStatusAsync(Guid clinicId, ClinicStatus status, string actor, CancellationToken ct = default);
     Task<PlatformSettingsDto> GetSettingsAsync(CancellationToken ct = default);
     Task UpdateSettingsAsync(PlatformSettingsDto settings, string actor, CancellationToken ct = default);
-    Task<PlatformUserDto> UpsertUserAsync(Guid? userId, string firstName, string lastName, string mobile, string? nationalId, AppRole primaryRole, Guid? clinicId, Guid? contractId, CancellationToken ct = default);
+    Task<PlatformUserDto> UpsertUserAsync(Guid? userId, string firstName, string lastName, string mobile, string? nationalId, AppRole primaryRole, Guid? clinicId, Guid? contractId, string? specialtyCode = null, CancellationToken ct = default);
     Task SetUserActiveAsync(Guid userId, bool isActive, string actor, CancellationToken ct = default);
     Task AppendAuditAsync(string actor, string action, string target, string? detail, CancellationToken ct = default);
     Task<IReadOnlyList<AuditDto>> ListAuditAsync(int take = 100, CancellationToken ct = default);

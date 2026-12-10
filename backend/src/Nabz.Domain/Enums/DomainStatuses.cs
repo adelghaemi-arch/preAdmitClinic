@@ -19,6 +19,20 @@ public enum FormResponseStatus
     Submitted = 1
 }
 
+/// <summary>جداسازی پیش‌پذیرش از فرم بالینی — بدون فیلتر Kind، intake می‌شکند.</summary>
+public enum FormKind
+{
+    PreAdmit = 0,
+    Clinical = 1
+}
+
+/// <summary>فرم کلینیک یا اختصاصی پزشک.</summary>
+public enum FormOwnerScope
+{
+    Clinic = 0,
+    Specialist = 1
+}
+
 /// <summary>
 /// قیف پیش‌ثبت‌نام قرارداد — مستقل از نوبت‌دهی (خارج v1).
 /// </summary>
@@ -30,6 +44,15 @@ public enum OnboardingStage
     LoggedIn = 3,
     Abandoned = 4,
     Completed = 5
+}
+
+/// <summary>وضعیت تطبیق ردیف staging بیمار HIS با Person/ContractMember بر اساس کدملی.</summary>
+public enum HisPatientMatchStatus
+{
+    Unmatched = 0,
+    MatchedPerson = 1,
+    MatchedMember = 2,
+    NationalIdInvalid = 3
 }
 
 public enum FraudReviewStatus
@@ -76,4 +99,11 @@ public enum ContractStatus
     Completed = 2,
     // غیرفعال دستی ادمین — جدا از Draft/Completed
     Inactive = 3
+}
+
+/// <summary>وضعیت قالب گزارش EMR — جدا از FormPublishStatus تا دامنه مخلوط نشود.</summary>
+public enum ReportTemplateStatus
+{
+    Draft = 0,
+    Published = 1
 }

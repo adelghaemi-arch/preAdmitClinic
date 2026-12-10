@@ -1,7 +1,7 @@
 /*
  File: backend/src/Nabz.Infrastructure/Services/PatientService.cs
- Description: EnsureAdmitted، snapshot Owner با hospitalIntro، پروفایل/سوابق، chart
- Parent Dependencies: IPatientRepository, IContractRepository, IFormRepository, IPersonRepository
+ Description: EnsureAdmitted، snapshot Owner، پروفایل/سوابق، chart + خلاصه بالینی visit باز
+ Parent Dependencies: IPatientRepository, IFormRepository, IClinicalFormRepository
  */
 
 using System.Globalization;
@@ -24,6 +24,7 @@ public sealed class PatientService(
     IUserRepository users,
     IPersonRepository persons,
     IFormRepository forms,
+    IClinicalFormRepository clinicalForms,
     IEvidenceRepository evidence,
     IClinicRepository clinics,
     IPathwayCatalogRepository pathwayCatalog,
@@ -37,8 +38,10 @@ public sealed class PatientService(
         var member = await contracts.GetMemberByIdAsync(memberId, ct)
             ?? throw new InvalidOperationException("عضو قرارداد یافت نشد.");
         var roster = member.Person ?? throw new InvalidOperationException("هویت عضو بارگذاری نشد.");
-        if (string.IsNullOrWhiteSpace(roster.NationalId) || string.IsNullOrWhiteSpace(roster.Mobile))
-            throw new InvalidOperationException("داده عضو ناقص است.");
+        // گیت تکمیل: بدون موبایل/جنسیت/کدملی معتبر پذیرش عملیاتی ممنوع
+        var missing = RosterCompleteness.MissingFields(roster);
+        if (missing.Count > 0)
+            throw new InvalidOperationException("داده عضو ناقص است: " + string.Join("، ", missing));
 
         var contract = await contracts.GetByIdAsync(member.ContractId, ct: ct)
             ?? throw new InvalidOperationException("قرارداد یافت نشد.");
@@ -191,7 +194,7 @@ public sealed class PatientService(
         if (clinic is not null)
         {
             // ساختار آیتم‌ها برای محاسبهٔ درصد پیشرفت پیش‌نویس لازم است
-            var formList = await forms.ListByClinicWithStructureAsync(clinic.Id, ct);
+            var formList = await forms.ListByClinicWithStructureAsync(clinic.Id, FormKind.PreAdmit, ct);
             var publishedMatching = formList
                 .Where(f => f.Status == FormPublishStatus.Published)
                 .Where(f => FormAudienceEvaluator.MatchesFormAudience(f, p, out _))
@@ -375,7 +378,7 @@ public sealed class PatientService(
         string? formStatus = null;
         Guid? formId = null;
         string? formCode = null;
-        var formList = await forms.ListByClinicAsync(p.ClinicId, ct);
+        var formList = await forms.ListByClinicAsync(p.ClinicId, FormKind.PreAdmit, ct);
         var published = formList.FirstOrDefault(f => f.Status == FormPublishStatus.Published);
         if (published is not null)
         {
@@ -398,7 +401,34 @@ public sealed class PatientService(
                 personName, p.Person.NationalId))
             .ToList();
 
-        return new PatientChartDto(Map(p), formStatus, formId, formCode, docs, portrait?.StorageKey, gps);
+        // خلاصه بالینی فقط visit باز — همهٔ نویسندگان؛ answers کامل اینجا نیست
+        Guid? openVisitId = null;
+        IReadOnlyList<ClinicalChartSummaryDto> clinicalSummaries = Array.Empty<ClinicalChartSummaryDto>();
+        var openVisit = await clinicalForms.GetOpenVisitAsync(p.ClinicId, p.Id, ct);
+        if (openVisit is not null)
+        {
+            openVisitId = openVisit.Id;
+            var visitResponses = await clinicalForms.ListVisitResponsesAsync(openVisit.Id, ct);
+            clinicalSummaries = visitResponses.Select(r =>
+            {
+                var filled = r.Answers.Count(a =>
+                    !a.SkippedByRule
+                    && (!string.IsNullOrWhiteSpace(a.ValueCode) || !string.IsNullOrWhiteSpace(a.ValueRaw)));
+                return new ClinicalChartSummaryDto(
+                    r.Id,
+                    r.FormId,
+                    r.Form?.Title ?? r.FormCode,
+                    r.FormCode,
+                    r.AuthorUserId ?? Guid.Empty,
+                    r.Status.ToString(),
+                    r.SubmittedAt,
+                    filled);
+            }).ToList();
+        }
+
+        return new PatientChartDto(
+            Map(p), formStatus, formId, formCode, docs, portrait?.StorageKey, gps,
+            openVisitId, clinicalSummaries);
     }
 
     public async Task<PatientIntakeStatusDto?> GetIntakeStatusAsync(Guid patientId, CancellationToken ct = default)
@@ -409,7 +439,7 @@ public sealed class PatientService(
         string? formStatus = null;
         Guid? formId = null;
         string? formCode = null;
-        var formList = await forms.ListByClinicAsync(p.ClinicId, ct);
+        var formList = await forms.ListByClinicAsync(p.ClinicId, FormKind.PreAdmit, ct);
         var published = formList.FirstOrDefault(f => f.Status == FormPublishStatus.Published);
         if (published is not null)
         {
@@ -521,7 +551,7 @@ public sealed class PatientService(
     {
         var patient = await patients.GetByIdAsync(patientId, ct);
         if (patient is null) return;
-        var allForms = await forms.ListByClinicWithStructureAsync(patient.ClinicId, ct);
+        var allForms = await forms.ListByClinicWithStructureAsync(patient.ClinicId, FormKind.PreAdmit, ct);
         foreach (var f in allForms.Where(x => x.Status == FormPublishStatus.Published))
         {
             var response = await forms.GetResponseAsync(patientId, f.Id, ct);

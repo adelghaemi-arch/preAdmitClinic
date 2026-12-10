@@ -18,6 +18,9 @@
 | 5 | [`unit-test-scenarios.md`](unit-test-scenarios.md) | کاتالوگ سناریوهای Unit Test (BE/FE) — ۵۱ UC v1 |
 | 6 | [`process-changelog.md`](process-changelog.md) | changelog فرایندی (تاریخ شمسی) |
 | 7 | [`CHANGELOG.md`](CHANGELOG.md) | تغییرات نگارش اسناد (تاریخ شمسی) |
+| 8 | [`integration-id-map-and-glossary.md`](integration-id-map-and-glossary.md) | واژه‌نامه، نقشهٔ شناسه، قرارداد View/SP |
+| 9 | [`integration-data-request-his-pacs.md`](integration-data-request-his-pacs.md) | درخواست داده یکجا HIS/LIS/PACS (ورود→ترخیص بالینی، بدون مالی) |
+| 10 | [`integration-data-request-pacs-only.md`](integration-data-request-pacs-only.md) | درخواست داده فقط-PACS و تجمیع دوطرفه |
 
 ---
-**ناوبری:** [مستندات — ایندکس](../README.md) · [بخش‌های عملیاتی آماده →](operational-ready-modules.md) · [برنامه استراتژیک →](platform-strategic-plan.md) · [دیپلوی →](server-deploy.md) · [ماتریس تست →](pre-release-test-matrix.md) · [Unit Test →](unit-test-scenarios.md)
+**ناوبری:** [مستندات — ایندکس](../README.md) · [بخش‌های عملیاتی آماده →](operational-ready-modules.md) · [برنامه استراتژیک →](platform-strategic-plan.md) · [یکپارچه‌سازی HIS/PACS →](integration-id-map-and-glossary.md) · [دیپلوی →](server-deploy.md) · [ماتریس تست →](pre-release-test-matrix.md) · [Unit Test →](unit-test-scenarios.md)

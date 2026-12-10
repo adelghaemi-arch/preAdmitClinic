@@ -33,6 +33,17 @@ export interface ApiDocumentGroupSummaryDto {
   fileCount: number;
 }
 
+export interface ClinicalChartSummaryApi {
+  responseId: string;
+  formId: string;
+  formTitle: string;
+  formCode: string;
+  authorUserId: string;
+  status: string;
+  submittedAt?: string | null;
+  filledCount: number;
+}
+
 export interface PatientChartApi {
   patient: ApiPatientDto;
   formStatus?: string | null;
@@ -41,6 +52,8 @@ export interface PatientChartApi {
   documents: ApiDocumentGroupSummaryDto[];
   portraitStorageKey?: string | null;
   recentGps?: unknown[];
+  openClinicalVisitId?: string | null;
+  clinicalSummaries?: ClinicalChartSummaryApi[] | null;
 }
 
 /** UC-SPC-01/02 — فهرست/جستجوی بیماران کلینیک برای پزشک */

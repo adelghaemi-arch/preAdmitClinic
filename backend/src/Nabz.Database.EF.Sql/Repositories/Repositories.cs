@@ -170,6 +170,72 @@ public sealed class ClinicStationRepository(NabzDbContext db) : IClinicStationRe
     }
 }
 
+public sealed class HisInsuranceRepository(NabzDbContext db) : IHisInsuranceRepository
+{
+    public Task<List<HisInsurance>> ListByClinicAsync(Guid clinicId, bool activeOnly, CancellationToken ct = default)
+    {
+        var q = db.HisInsurances.Where(x => x.ClinicId == clinicId);
+        if (activeOnly) q = q.Where(x => x.IsActive);
+        return q.OrderBy(x => x.Title).ThenBy(x => x.ExternalId).ToListAsync(ct);
+    }
+
+    public Task<HisInsurance?> GetByClinicAndExternalIdAsync(Guid clinicId, string externalId, CancellationToken ct = default)
+        => db.HisInsurances.FirstOrDefaultAsync(x => x.ClinicId == clinicId && x.ExternalId == externalId, ct);
+
+    public async Task AddAsync(HisInsurance row, CancellationToken ct = default)
+        => await db.HisInsurances.AddAsync(row, ct);
+}
+
+public sealed class HisExternalValueMapRepository(NabzDbContext db) : IHisExternalValueMapRepository
+{
+    public async Task<HisExternalValueMap?> FindAsync(
+        Guid clinicId, string domainKey, string externalValue, CancellationToken ct = default)
+    {
+        var key = domainKey.Trim().ToLowerInvariant();
+        var ext = externalValue.Trim();
+        var exact = await db.HisExternalValueMaps.FirstOrDefaultAsync(
+            x => x.ClinicId == clinicId && x.DomainKey == key && x.ExternalValue == ext, ct);
+        if (exact is not null) return exact;
+        var lower = ext.ToLowerInvariant();
+        return await db.HisExternalValueMaps.FirstOrDefaultAsync(
+            x => x.ClinicId == clinicId && x.DomainKey == key && x.ExternalValue.ToLower() == lower, ct);
+    }
+
+    public async Task AddAsync(HisExternalValueMap row, CancellationToken ct = default)
+    {
+        row.DomainKey = row.DomainKey.Trim().ToLowerInvariant();
+        row.ExternalValue = row.ExternalValue.Trim();
+        row.NabzValue = row.NabzValue.Trim();
+        await db.HisExternalValueMaps.AddAsync(row, ct);
+    }
+}
+
+public sealed class HisPatientStagingRepository(NabzDbContext db) : IHisPatientStagingRepository
+{
+    public Task<HisPatientStaging?> GetByIdAsync(Guid id, CancellationToken ct = default)
+        => db.HisPatientStagings.Include(x => x.MatchedPerson)
+            .FirstOrDefaultAsync(x => x.Id == id, ct);
+
+    public Task<HisPatientStaging?> GetByClinicAndExternalIdAsync(
+        Guid clinicId, string externalId, CancellationToken ct = default)
+        => db.HisPatientStagings.Include(x => x.MatchedPerson)
+            .FirstOrDefaultAsync(x => x.ClinicId == clinicId && x.ExternalId == externalId, ct);
+
+    public Task<List<HisPatientStaging>> ListByClinicAndInsuranceAsync(
+        Guid clinicId, string hisInsuranceExternalId, CancellationToken ct = default)
+    {
+        var ext = hisInsuranceExternalId.Trim();
+        return db.HisPatientStagings
+            .Include(x => x.MatchedPerson)
+            .Where(x => x.ClinicId == clinicId && x.HisInsuranceExternalId == ext)
+            .OrderBy(x => x.LastName).ThenBy(x => x.FirstName)
+            .ToListAsync(ct);
+    }
+
+    public async Task AddAsync(HisPatientStaging row, CancellationToken ct = default)
+        => await db.HisPatientStagings.AddAsync(row, ct);
+}
+
 public sealed class ContractRepository(NabzDbContext db) : IContractRepository
 {
     public Task<CorporateContract?> GetByIdAsync(Guid id, bool includeMembers = false, CancellationToken ct = default)
@@ -187,6 +253,19 @@ public sealed class ContractRepository(NabzDbContext db) : IContractRepository
             .Include(x => x.PathwayRules)
             // Members را Include نمی‌کنیم — فقط count جداگانه برای لیست سبک
             .Where(x => x.ClinicId == clinicId).ToListAsync(ct);
+
+    public Task<CorporateContract?> FindActiveByHisInsuranceExternalIdAsync(
+        Guid clinicId, string hisInsuranceExternalId, Guid? excludeContractId = null, CancellationToken ct = default)
+    {
+        var ext = hisInsuranceExternalId.Trim();
+        var q = db.CorporateContracts.Where(x =>
+            x.ClinicId == clinicId
+            && x.Status == ContractStatus.Active
+            && x.HisInsuranceExternalId == ext);
+        if (excludeContractId is Guid ex)
+            q = q.Where(x => x.Id != ex);
+        return q.FirstOrDefaultAsync(ct);
+    }
 
     public async Task<Dictionary<Guid, int>> CountMembersByContractIdsAsync(
         IReadOnlyList<Guid> contractIds, CancellationToken ct = default)
@@ -490,7 +569,9 @@ public sealed class FormRepository(NabzDbContext db) : IFormRepository
 
     public Task<FormDefinition?> GetPublishedByCodeAsync(Guid clinicId, string code, CancellationToken ct = default)
         => db.FormDefinitions.Include(x => x.Sections).Include(x => x.Items)
-            .Where(x => x.ClinicId == clinicId && x.Code == code && x.Status == FormPublishStatus.Published)
+            // فقط PreAdmit — کد بالینی نباید seed/package پیش‌پذیرش را بگیرد
+            .Where(x => x.ClinicId == clinicId && x.Code == code && x.Kind == FormKind.PreAdmit
+                        && x.Status == FormPublishStatus.Published)
             .OrderByDescending(x => x.Version)
             .FirstOrDefaultAsync(ct);
 
@@ -498,24 +579,29 @@ public sealed class FormRepository(NabzDbContext db) : IFormRepository
     {
         IQueryable<FormDefinition> q = db.FormDefinitions;
         if (includeStructure) q = q.Include(x => x.Sections).Include(x => x.Items);
-        return q.Where(x => x.ClinicId == clinicId && x.Code == code)
+        return q.Where(x => x.ClinicId == clinicId && x.Code == code && x.Kind == FormKind.PreAdmit
+                            && x.OwnerUserId == null)
             .OrderByDescending(x => x.Version)
             .FirstOrDefaultAsync(ct);
     }
 
-    public Task<List<FormDefinition>> ListByClinicAsync(Guid clinicId, CancellationToken ct = default)
-        => db.FormDefinitions.Where(x => x.ClinicId == clinicId).OrderBy(x => x.SortOrder).ToListAsync(ct);
+    public Task<List<FormDefinition>> ListByClinicAsync(Guid clinicId, FormKind kind = FormKind.PreAdmit, CancellationToken ct = default)
+        => db.FormDefinitions.Where(x => x.ClinicId == clinicId && x.Kind == kind)
+            .OrderBy(x => x.SortOrder).ToListAsync(ct);
 
-    public Task<List<FormDefinition>> ListByClinicWithStructureAsync(Guid clinicId, CancellationToken ct = default)
+    public Task<List<FormDefinition>> ListByClinicWithStructureAsync(Guid clinicId, FormKind kind = FormKind.PreAdmit, CancellationToken ct = default)
         => db.FormDefinitions.Include(x => x.Sections).Include(x => x.Items)
-            .Where(x => x.ClinicId == clinicId).OrderBy(x => x.SortOrder).ToListAsync(ct);
+            .Where(x => x.ClinicId == clinicId && x.Kind == kind)
+            .OrderBy(x => x.SortOrder).ToListAsync(ct);
 
     public async Task AddAsync(FormDefinition form, CancellationToken ct = default)
         => await db.FormDefinitions.AddAsync(form, ct);
 
     public Task<FormResponse?> GetResponseAsync(Guid patientId, Guid formId, CancellationToken ct = default)
+        // فقط پاسخ پیش‌پذیرش — بالینی Author/Visit دارد
         => db.FormResponses.Include(x => x.Answers)
-            .FirstOrDefaultAsync(x => x.PatientId == patientId && x.FormId == formId, ct);
+            .FirstOrDefaultAsync(x => x.PatientId == patientId && x.FormId == formId
+                                     && x.AuthorUserId == null && x.VisitId == null, ct);
 
     public async Task AddResponseAsync(FormResponse response, CancellationToken ct = default)
         => await db.FormResponses.AddAsync(response, ct);
@@ -524,6 +610,120 @@ public sealed class FormRepository(NabzDbContext db) : IFormRepository
         => await db.FormAnswers.AddAsync(answer, ct);
 
     public void RemoveAnswers(IEnumerable<FormAnswer> answers) => db.FormAnswers.RemoveRange(answers);
+}
+
+public sealed class ClinicalFormRepository(NabzDbContext db) : IClinicalFormRepository
+{
+    public Task<FormDefinition?> GetDefinitionAsync(Guid id, bool includeStructure = true, CancellationToken ct = default)
+    {
+        IQueryable<FormDefinition> q = db.FormDefinitions.Where(x => x.Kind == FormKind.Clinical);
+        if (includeStructure) q = q.Include(x => x.Sections).Include(x => x.Items);
+        return q.FirstOrDefaultAsync(x => x.Id == id, ct);
+    }
+
+    public Task<FormDefinition?> GetByClinicAndCodeAsync(Guid clinicId, string code, bool includeStructure = true, CancellationToken ct = default)
+    {
+        IQueryable<FormDefinition> q = db.FormDefinitions.Where(x =>
+            x.ClinicId == clinicId && x.Kind == FormKind.Clinical && x.Code == code && x.OwnerUserId == null);
+        if (includeStructure) q = q.Include(x => x.Sections).Include(x => x.Items);
+        return q.OrderByDescending(x => x.Version).FirstOrDefaultAsync(ct);
+    }
+
+    public Task<List<FormDefinition>> ListClinicalCatalogAsync(
+        Guid clinicId, Guid? specialistUserId, bool includePeerDrafts, CancellationToken ct = default)
+    {
+        IQueryable<FormDefinition> q = db.FormDefinitions
+            .Include(x => x.Sections).Include(x => x.Items)
+            .Where(x => x.ClinicId == clinicId && x.Kind == FormKind.Clinical);
+
+        if (specialistUserId is Guid uid)
+        {
+            q = q.Where(x =>
+                x.OwnerScope == FormOwnerScope.Clinic
+                || x.OwnerUserId == uid
+                || (x.OwnerScope == FormOwnerScope.Specialist
+                    && x.OwnerUserId != uid
+                    && (includePeerDrafts || x.Status == FormPublishStatus.Published)));
+        }
+        else
+        {
+            // ادمین: همهٔ فرم‌های بالینی کلینیک (+اختصاصی پزشکان published)
+            q = q.Where(x =>
+                x.OwnerScope == FormOwnerScope.Clinic
+                || x.Status == FormPublishStatus.Published
+                || includePeerDrafts);
+        }
+
+        return q.OrderBy(x => x.SortOrder).ThenBy(x => x.Title).ToListAsync(ct);
+    }
+
+    public async Task AddDefinitionAsync(FormDefinition form, CancellationToken ct = default)
+        => await db.FormDefinitions.AddAsync(form, ct);
+
+    public Task<ClinicalVisit?> GetOpenVisitAsync(Guid clinicId, Guid patientId, CancellationToken ct = default)
+        => db.ClinicalVisits.FirstOrDefaultAsync(
+            x => x.ClinicId == clinicId && x.PatientId == patientId && x.ClosedAt == null, ct);
+
+    public Task<ClinicalVisit?> GetVisitAsync(Guid visitId, CancellationToken ct = default)
+        => db.ClinicalVisits.FirstOrDefaultAsync(x => x.Id == visitId, ct);
+
+    public async Task AddVisitAsync(ClinicalVisit visit, CancellationToken ct = default)
+        => await db.ClinicalVisits.AddAsync(visit, ct);
+
+    public Task<List<FormResponse>> ListVisitResponsesAsync(Guid visitId, CancellationToken ct = default)
+        // Items برای برچسب سؤالات در گزارش بالینی (ReportExecution) لازم است
+        => db.FormResponses.Include(x => x.Answers)
+            .Include(x => x.Form).ThenInclude(f => f!.Items)
+            .Where(x => x.VisitId == visitId)
+            .OrderByDescending(x => x.UpdatedAt)
+            .ToListAsync(ct);
+
+    public Task<FormResponse?> GetClinicalResponseAsync(
+        Guid patientId, Guid formId, Guid authorUserId, Guid visitId, CancellationToken ct = default)
+        => db.FormResponses.Include(x => x.Answers)
+            .FirstOrDefaultAsync(x =>
+                x.PatientId == patientId && x.FormId == formId
+                && x.AuthorUserId == authorUserId && x.VisitId == visitId, ct);
+
+    public Task<List<FormResponse>> ListVisitResponsesByAuthorAsync(
+        Guid visitId, Guid authorUserId, CancellationToken ct = default)
+        => db.FormResponses.Include(x => x.Answers)
+            .Where(x => x.VisitId == visitId && x.AuthorUserId == authorUserId)
+            .ToListAsync(ct);
+
+    public Task<List<FormResponse>> ListPeerResponsesAsync(
+        Guid patientId, Guid excludeAuthorUserId, Guid? visitId, CancellationToken ct = default)
+    {
+        // Sections+Items تا مسیر peer بدون hit اضافه به GetDefinition هم ساختار داشته باشد
+        var q = db.FormResponses.Include(x => x.Answers)
+            .Include(x => x.Form).ThenInclude(f => f!.Items)
+            .Include(x => x.Form).ThenInclude(f => f!.Sections)
+            .Where(x => x.PatientId == patientId
+                        && x.AuthorUserId != null
+                        && x.AuthorUserId != excludeAuthorUserId);
+        if (visitId is Guid vid)
+            q = q.Where(x => x.VisitId == vid);
+        return q.OrderByDescending(x => x.UpdatedAt).ToListAsync(ct);
+    }
+
+    public async Task AddResponseAsync(FormResponse response, CancellationToken ct = default)
+        => await db.FormResponses.AddAsync(response, ct);
+
+    public async Task AddAnswerAsync(FormAnswer answer, CancellationToken ct = default)
+        => await db.FormAnswers.AddAsync(answer, ct);
+
+    public void RemoveAnswers(IEnumerable<FormAnswer> answers) => db.FormAnswers.RemoveRange(answers);
+
+    public Task<PatientConceptValue?> GetConceptAsync(
+        Guid patientId, string system, string conceptKey, CancellationToken ct = default)
+        => db.PatientConceptValues.FirstOrDefaultAsync(
+            x => x.PatientId == patientId && x.System == system && x.ConceptKey == conceptKey, ct);
+
+    public Task<List<PatientConceptValue>> ListConceptsAsync(Guid patientId, CancellationToken ct = default)
+        => db.PatientConceptValues.Where(x => x.PatientId == patientId).ToListAsync(ct);
+
+    public async Task AddConceptAsync(PatientConceptValue value, CancellationToken ct = default)
+        => await db.PatientConceptValues.AddAsync(value, ct);
 }
 
 public sealed class EvidenceRepository(NabzDbContext db) : IEvidenceRepository
@@ -675,6 +875,31 @@ public sealed class SmsCampaignTemplateRepository(NabzDbContext db) : ISmsCampai
 
     public async Task AddAsync(SmsCampaignTemplate template, CancellationToken ct = default)
         => await db.SmsCampaignTemplates.AddAsync(template, ct);
+}
+
+public sealed class ReportTemplateRepository(NabzDbContext db) : IReportTemplateRepository
+{
+    public Task<ReportTemplate?> GetByIdAsync(Guid id, CancellationToken ct = default)
+        => db.ReportTemplates.FirstOrDefaultAsync(x => x.Id == id, ct);
+
+    public Task<ReportTemplate?> GetByClinicAndCodeAsync(Guid clinicId, string code, int? version = null, CancellationToken ct = default)
+    {
+        var q = db.ReportTemplates.Where(x => x.ClinicId == clinicId && x.Code == code);
+        if (version is int v)
+            q = q.Where(x => x.Version == v);
+        return q.OrderByDescending(x => x.Version).FirstOrDefaultAsync(ct);
+    }
+
+    public Task<List<ReportTemplate>> ListByClinicAsync(Guid clinicId, bool publishedOnly, CancellationToken ct = default)
+    {
+        var q = db.ReportTemplates.Where(x => x.ClinicId == clinicId);
+        if (publishedOnly)
+            q = q.Where(x => x.Status == Nabz.Domain.Enums.ReportTemplateStatus.Published);
+        return q.OrderBy(x => x.Title).ThenByDescending(x => x.Version).ToListAsync(ct);
+    }
+
+    public async Task AddAsync(ReportTemplate template, CancellationToken ct = default)
+        => await db.ReportTemplates.AddAsync(template, ct);
 }
 
 public sealed class ApiAbuseRepository(NabzDbContext db) : IApiAbuseRepository

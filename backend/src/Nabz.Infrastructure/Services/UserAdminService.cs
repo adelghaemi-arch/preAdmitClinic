@@ -71,6 +71,7 @@ public sealed class UserAdminService(
         Guid? clinicId,
         Guid? contractId,
         string actor,
+        string? specialtyCode = null,
         CancellationToken ct = default)
     {
         EnsureAssignable(actorIsPlatformAdmin, primaryRole);
@@ -111,6 +112,8 @@ public sealed class UserAdminService(
             }
 
             ApplyIdentityToPerson(user.Person, first, last, phone, nid);
+            if (specialtyCode is not null)
+                user.SpecialtyCode = NormalizeSpecialtyCode(specialtyCode);
             user.UpdatedAt = DateTime.UtcNow;
         }
         else
@@ -132,6 +135,8 @@ public sealed class UserAdminService(
                 EnsureTargetVisible(actorIsPlatformAdmin, existing);
                 user = existing;
                 ApplyIdentityToPerson(user.Person, first, last, phone, nid, allowMobileSync: true);
+                if (specialtyCode is not null)
+                    user.SpecialtyCode = NormalizeSpecialtyCode(specialtyCode);
                 user.UpdatedAt = DateTime.UtcNow;
             }
             else
@@ -145,7 +150,8 @@ public sealed class UserAdminService(
                 {
                     PersonId = person.Id,
                     Person = person,
-                    IsActive = true
+                    IsActive = true,
+                    SpecialtyCode = NormalizeSpecialtyCode(specialtyCode)
                 };
                 await users.AddAsync(user, ct);
             }
@@ -327,7 +333,15 @@ public sealed class UserAdminService(
             user.IsActive,
             user.Roles.Select(r => r.Role.ToString()).Distinct().ToList(),
             contracts,
-            linkedPatientId == Guid.Empty ? null : linkedPatientId);
+            linkedPatientId == Guid.Empty ? null : linkedPatientId,
+            user.SpecialtyCode);
+    }
+
+    private static string? NormalizeSpecialtyCode(string? raw)
+    {
+        if (string.IsNullOrWhiteSpace(raw)) return null;
+        var code = raw.Trim().ToLowerInvariant();
+        return code.Length > 64 ? code[..64] : code;
     }
 
     private static void EnsureAssignable(bool actorIsPlatformAdmin, AppRole role)

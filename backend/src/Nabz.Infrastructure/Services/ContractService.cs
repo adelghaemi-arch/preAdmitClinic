@@ -11,6 +11,7 @@ using Nabz.Application.Abstractions;
 using Nabz.Application.Brand;
 using Nabz.Application.Common;
 using Nabz.Application.Identity;
+using Nabz.Application.Integrations;
 using Nabz.Application.Interfaces;
 using Nabz.Application.Interfaces.Repositories;
 using Nabz.Application.Options;
@@ -29,6 +30,10 @@ public sealed class ContractService(
     IClinicRepository clinics,
     IFormRepository forms,
     ISmsCampaignTemplateRepository smsTemplates,
+    IHisInsuranceRepository hisInsurances,
+    IHisValueMapResolver hisValueMaps,
+    IHisPatientStagingRepository hisPatients,
+    IHisInsuranceSource hisSource,
     IFileStorage files,
     IUnitOfWork uow,
     ISmsSender sms,
@@ -55,6 +60,9 @@ public sealed class ContractService(
             DefaultPathwayCode = defaultPkg,
             Status = ContractStatus.Active
         };
+        // مسیر A: پیوند اختیاری با ExternalId — بدون پیوند هم مجاز است
+        if (!string.IsNullOrWhiteSpace(request.HisInsuranceExternalId))
+            await ApplyHisInsuranceLinkAsync(entity, request.HisInsuranceExternalId, ct);
         await contracts.AddAsync(entity, ct);
         await uow.SaveChangesAsync(ct);
         return Map(entity);
@@ -75,9 +83,243 @@ public sealed class ContractService(
         contract.OrganizationName = org;
         if (!string.IsNullOrWhiteSpace(request.DefaultPathwayCode))
             contract.DefaultPathwayCode = request.DefaultPathwayCode.Trim();
+        // HisInsuranceExternalId == null → دست نزن؛ "" → قطع پیوند؛ مقدار → ست/عوض
+        if (request.HisInsuranceExternalId is not null)
+            await ApplyHisInsuranceLinkAsync(contract, request.HisInsuranceExternalId, ct);
         contract.UpdatedAt = DateTime.UtcNow;
         await uow.SaveChangesAsync(ct);
         return Map(contract);
+    }
+
+    public async Task<ContractDto> LinkHisInsuranceAsync(Guid contractId, string? hisInsuranceExternalId, CancellationToken ct = default)
+    {
+        var contract = await contracts.GetByIdAsync(contractId, ct: ct)
+            ?? throw new InvalidOperationException("قرارداد یافت نشد.");
+        await ApplyHisInsuranceLinkAsync(contract, hisInsuranceExternalId, ct);
+        contract.UpdatedAt = DateTime.UtcNow;
+        await uow.SaveChangesAsync(ct);
+        return Map(contract);
+    }
+
+    public async Task<HisPatientSyncResult> SyncMembersFromHisInsuranceAsync(Guid contractId, CancellationToken ct = default)
+    {
+        var contract = await contracts.GetByIdAsync(contractId, includeMembers: true, ct: ct)
+            ?? throw new InvalidOperationException("قرارداد یافت نشد.");
+        // تا پیوند بیمه HIS نباشد هیچ pull بیمارستانی مجاز نیست
+        if (string.IsNullOrWhiteSpace(contract.HisInsuranceExternalId))
+            throw new InvalidOperationException("اول قرارداد را به بیمه بیمارستان وصل کنید.");
+
+        var insuranceExt = contract.HisInsuranceExternalId.Trim();
+        var rows = await hisSource.FetchPatientsByInsuranceAsync(
+            contract.ClinicId, insuranceExt, sinceUtc: null, ct);
+
+        var upserted = 0;
+        var matched = 0;
+        var unmatched = 0;
+        var inactive = 0;
+        var skipped = 0;
+        var dtos = new List<HisPatientStagingDto>();
+
+        foreach (var r in rows)
+        {
+            if (r.IsDeleted)
+            {
+                skipped++;
+                continue;
+            }
+
+            var externalId = (r.ExternalId ?? "").Trim();
+            if (externalId.Length == 0)
+            {
+                skipped++;
+                continue;
+            }
+
+            var staging = await hisPatients.GetByClinicAndExternalIdAsync(contract.ClinicId, externalId, ct);
+            if (staging is null)
+            {
+                staging = new HisPatientStaging
+                {
+                    ClinicId = contract.ClinicId,
+                    ExternalId = externalId,
+                    HisInsuranceExternalId = insuranceExt
+                };
+                await hisPatients.AddAsync(staging, ct);
+            }
+
+            staging.HisInsuranceExternalId = insuranceExt;
+            staging.FirstName = (r.FirstName ?? "").Trim();
+            staging.LastName = (r.LastName ?? "").Trim();
+            staging.NationalId = string.IsNullOrWhiteSpace(r.NationalId) ? null : r.NationalId.Trim();
+            staging.PhoneRaw = string.IsNullOrWhiteSpace(r.Phone) ? null : r.Phone.Trim();
+            staging.GenderRaw = string.IsNullOrWhiteSpace(r.GenderRaw) ? null : r.GenderRaw.Trim();
+            staging.BirthDateJalali = string.IsNullOrWhiteSpace(r.BirthDateJalali) ? null : r.BirthDateJalali.Trim();
+            staging.BirthDateGregorianRaw = r.BirthDateGregorian;
+            staging.FatherName = string.IsNullOrWhiteSpace(r.FatherName) ? null : r.FatherName.Trim();
+            staging.MaritalStatus = string.IsNullOrWhiteSpace(r.MaritalStatus) ? null : r.MaritalStatus.Trim();
+            staging.Department = string.IsNullOrWhiteSpace(r.Department) ? null : r.Department.Trim();
+            staging.JobCategory = string.IsNullOrWhiteSpace(r.JobCategory) ? null : r.JobCategory.Trim();
+            staging.PersonnelCode = string.IsNullOrWhiteSpace(r.PersonnelCode) ? null : r.PersonnelCode.Trim();
+            staging.IsActive = r.IsActive;
+            staging.BirthDate = ResolveHisBirthDate(r.BirthDateGregorian, r.BirthDateJalali);
+            // همهٔ مفاهیم انتخابی از جدول مپینگ عمومی resolve می‌شوند
+            staging.GenderNabz = await hisValueMaps.ResolveNabzAsync(
+                contract.ClinicId, HisValueMapDomains.Gender, r.GenderRaw, ct);
+            staging.MaritalStatusNabz = await hisValueMaps.ResolveNabzAsync(
+                contract.ClinicId, HisValueMapDomains.MaritalStatus, r.MaritalStatus, ct);
+            staging.JobCategoryNabz = await hisValueMaps.ResolveNabzAsync(
+                contract.ClinicId, HisValueMapDomains.JobCategory, r.JobCategory, ct);
+            staging.DepartmentNabz = await hisValueMaps.ResolveNabzAsync(
+                contract.ClinicId, HisValueMapDomains.Department, r.Department, ct);
+            staging.LastSyncedAt = DateTime.UtcNow;
+            staging.UpdatedAt = DateTime.UtcNow;
+
+            await RefreshStagingMatchAsync(contract, staging, ct);
+            upserted++;
+            if (!staging.IsActive) inactive++;
+            else if (staging.MatchStatus is HisPatientMatchStatus.MatchedMember or HisPatientMatchStatus.MatchedPerson)
+                matched++;
+            else
+                unmatched++;
+
+            dtos.Add(MapStagingDto(staging));
+        }
+
+        await uow.SaveChangesAsync(ct);
+        return new HisPatientSyncResult(upserted, matched, unmatched, inactive, skipped, dtos);
+    }
+
+    public async Task<IReadOnlyList<HisPatientStagingDto>> ListHisPatientsAsync(Guid contractId, CancellationToken ct = default)
+    {
+        var contract = await contracts.GetByIdAsync(contractId, ct: ct)
+            ?? throw new InvalidOperationException("قرارداد یافت نشد.");
+        if (string.IsNullOrWhiteSpace(contract.HisInsuranceExternalId))
+            return [];
+        var rows = await hisPatients.ListByClinicAndInsuranceAsync(
+            contract.ClinicId, contract.HisInsuranceExternalId, ct);
+        return rows.Select(MapStagingDto).ToList();
+    }
+
+    public async Task<HisPatientApplyResult> ApplyHisPatientsAsync(
+        Guid contractId, IReadOnlyList<Guid> stagingIds, CancellationToken ct = default)
+    {
+        var contract = await contracts.GetByIdAsync(contractId, includeMembers: true, ct: ct)
+            ?? throw new InvalidOperationException("قرارداد یافت نشد.");
+        if (string.IsNullOrWhiteSpace(contract.HisInsuranceExternalId))
+            throw new InvalidOperationException("اول قرارداد را به بیمه بیمارستان وصل کنید.");
+
+        var insuranceExt = contract.HisInsuranceExternalId.Trim();
+        var existingNids = contract.Members
+            .Select(m => m.Person.NationalId)
+            .Where(x => !string.IsNullOrWhiteSpace(x))
+            .Select(x => x!)
+            .ToHashSet(StringComparer.Ordinal);
+
+        var applied = 0;
+        var rejected = 0;
+        var results = new List<HisPatientApplyRowResult>();
+
+        foreach (var id in stagingIds.Distinct())
+        {
+            var staging = await hisPatients.GetByIdAsync(id, ct);
+            if (staging is null || staging.ClinicId != contract.ClinicId
+                || staging.HisInsuranceExternalId != insuranceExt)
+            {
+                rejected++;
+                results.Add(new HisPatientApplyRowResult(id, "", "rejected", "ردیف staging یافت نشد.", null));
+                continue;
+            }
+
+            if (!staging.IsActive)
+            {
+                rejected++;
+                results.Add(new HisPatientApplyRowResult(id, staging.NationalId ?? "", "rejected", "بیمار در HIS غیرفعال است.", null));
+                continue;
+            }
+
+            var merged = MergeStagingWithMatchedPerson(staging);
+            var missing = RosterCompleteness.MissingFields(
+                merged.FirstName, merged.LastName, merged.NationalId, merged.Mobile, merged.Gender);
+            if (missing.Count > 0)
+            {
+                rejected++;
+                results.Add(new HisPatientApplyRowResult(
+                    id, merged.NationalId ?? "", "rejected",
+                    "داده ناقص است: " + string.Join("، ", missing), null));
+                continue;
+            }
+
+            var nid = IranNationalId.Normalize(merged.NationalId);
+            var phone = IranMobile.Normalize(merged.Mobile);
+            var gender = (merged.Gender ?? "").Trim();
+            var father = string.IsNullOrWhiteSpace(staging.FatherName) ? null : staging.FatherName.Trim();
+            var existingPatient = await patients.GetByNationalIdAsync(nid, contract.ClinicId, ct);
+
+            if (existingNids.Contains(nid))
+            {
+                // عضو موجود: به‌روزرسانی دموگرافیک/سازمانی از staging∪Person
+                var member = contract.Members.First(m => m.Person.NationalId == nid);
+                PersonEnsureHelper.ApplyRosterToPerson(member.Person, new PersonEnsureHelper.IdentityInput(
+                    phone, nid, merged.FirstName, merged.LastName, gender, staging.BirthDate, father));
+                // فقط مقدار مپ‌شدهٔ نبض؛ خام HIS به رستر نمی‌رود
+                member.MaritalStatus = staging.MaritalStatusNabz ?? member.MaritalStatus;
+                member.Department = staging.DepartmentNabz ?? member.Department;
+                member.JobCategory = staging.JobCategoryNabz ?? member.JobCategory;
+                member.PersonnelCode = staging.PersonnelCode ?? member.PersonnelCode;
+                member.IntroducedMobile = phone;
+                member.Source = "his";
+                member.UpdatedAt = DateTime.UtcNow;
+                staging.MatchedContractMemberId = member.Id;
+                staging.MatchedPersonId = member.PersonId;
+                staging.MatchStatus = HisPatientMatchStatus.MatchedMember;
+                staging.AppliedAt = DateTime.UtcNow;
+                staging.UpdatedAt = DateTime.UtcNow;
+                applied++;
+                results.Add(new HisPatientApplyRowResult(id, nid, "updated", null, member.Id));
+                continue;
+            }
+
+            var person = await PersonEnsureHelper.EnsurePersonAsync(persons, new PersonEnsureHelper.IdentityInput(
+                phone, nid, merged.FirstName, merged.LastName, gender, staging.BirthDate, father), ct);
+
+            var newMember = new ContractMember
+            {
+                ContractId = contractId,
+                PersonId = person.Id,
+                Person = person,
+                InviteToken = Guid.NewGuid().ToString("N")[..10].ToUpperInvariant(),
+                MaritalStatus = staging.MaritalStatusNabz,
+                Department = staging.DepartmentNabz,
+                JobCategory = staging.JobCategoryNabz,
+                PersonnelCode = staging.PersonnelCode,
+                Source = "his",
+                OnboardingStage = OnboardingStage.NotSent,
+                LinkedPatientId = existingPatient?.Id,
+                IntroducedMobile = phone
+            };
+            ApplyPathwayRules(contract, newMember);
+            if (existingPatient is not null)
+            {
+                existingPatient.AssignedPathwayCode = newMember.AssignedPathwayCode;
+                existingPatient.AssignedPathwayTitle = newMember.AssignedPathwayTitle;
+                existingPatient.LinkedContractMemberId = newMember.Id;
+                existingPatient.UpdatedAt = DateTime.UtcNow;
+            }
+            await contracts.AddMemberAsync(newMember, ct);
+            existingNids.Add(nid);
+            contract.Members.Add(newMember);
+
+            staging.MatchedContractMemberId = newMember.Id;
+            staging.MatchedPersonId = person.Id;
+            staging.MatchStatus = HisPatientMatchStatus.MatchedMember;
+            staging.AppliedAt = DateTime.UtcNow;
+            staging.UpdatedAt = DateTime.UtcNow;
+            applied++;
+            results.Add(new HisPatientApplyRowResult(id, nid, "applied", null, newMember.Id));
+        }
+
+        await uow.SaveChangesAsync(ct);
+        return new HisPatientApplyResult(applied, rejected, results);
     }
 
     public async Task<ContractDto> SetStatusAsync(Guid contractId, bool isActive, CancellationToken ct = default)
@@ -183,6 +425,7 @@ public sealed class ContractService(
             }
             var nid = IranNationalId.Normalize(m.NationalId);
             var phone = IranMobile.Normalize(m.Phone);
+            // ایمپورت دستی/اکسل: مترادف فارسی؛ مسیر HIS قبلاً از مپینگ Resolve شده
             var gender = NormalizeImportGender(m.Gender);
 
             if (first.Length < 2)
@@ -212,7 +455,9 @@ public sealed class ContractService(
             if (gender is not ("مرد" or "زن"))
             {
                 rejected++;
-                results.Add(new ImportMemberRowResult(first, last, nid, "rejected", "جنسیت باید مرد یا زن باشد."));
+                // برای HIS: مقدار خام باید در HisExternalValueMap (gender) به مرد/زن ست شود
+                results.Add(new ImportMemberRowResult(first, last, nid, "rejected",
+                    $"جنسیت «{m.Gender}» به کد نبض مپ نشده است."));
                 continue;
             }
             if (existingNids.Contains(nid))
@@ -446,6 +691,15 @@ public sealed class ContractService(
 
         foreach (var m in list)
         {
+            // تا دادهٔ رستر کامل نباشد دعوت/فعالیت مجاز نیست (اعضای HIS ناقص)
+            if (!RosterCompleteness.IsActivityReady(m.Person))
+            {
+                logger.LogWarning(
+                    "SMS رد شد — داده ناقص عضو {MemberId}: {Missing}",
+                    m.Id, string.Join(",", RosterCompleteness.MissingFields(m.Person)));
+                continue;
+            }
+
             // بای‌پس FixedOtp: بدون درگاه واقعی
             if (!authCfg.HasFixedOtp)
             {
@@ -793,13 +1047,126 @@ public sealed class ContractService(
     {
         var g = (raw ?? "").Trim();
         if (g.Contains("زن", StringComparison.Ordinal) || g.Contains("مونث", StringComparison.Ordinal)
-            || g.Contains("خانم", StringComparison.Ordinal) || g.Equals("f", StringComparison.OrdinalIgnoreCase))
+            || g.Contains("خانم", StringComparison.Ordinal) || g.Equals("f", StringComparison.OrdinalIgnoreCase)
+            || g.Equals("female", StringComparison.OrdinalIgnoreCase) || g == "2")
             return "زن";
         if (g.Contains("مرد", StringComparison.Ordinal) || g.Contains("مذكر", StringComparison.Ordinal)
             || g.Contains("مذکر", StringComparison.Ordinal) || g.Contains("آقا", StringComparison.Ordinal)
-            || g.Equals("m", StringComparison.OrdinalIgnoreCase))
+            || g.Equals("m", StringComparison.OrdinalIgnoreCase)
+            || g.Equals("male", StringComparison.OrdinalIgnoreCase) || g == "1")
             return "مرد";
         return g;
+    }
+
+    /// <summary>میلادی اگر بود؛ وگرنه پارس شمسی؛ هر دو خالی → null (اجباری نیست).</summary>
+    internal static DateOnly? ResolveHisBirthDate(DateOnly? gregorian, string? jalaliRaw)
+    {
+        if (gregorian is not null) return gregorian;
+        if (string.IsNullOrWhiteSpace(jalaliRaw)) return null;
+        return ShamsiBirthDateParser.TryParse(jalaliRaw, out var parsed, out _) ? parsed : null;
+    }
+
+    private async Task RefreshStagingMatchAsync(
+        CorporateContract contract, HisPatientStaging staging, CancellationToken ct)
+    {
+        staging.MatchedPersonId = null;
+        staging.MatchedContractMemberId = null;
+        staging.DiscrepancyJson = null;
+
+        var nid = IranNationalId.Normalize(staging.NationalId);
+        if (!IranNationalId.IsValid(nid))
+        {
+            staging.MatchStatus = HisPatientMatchStatus.NationalIdInvalid;
+            return;
+        }
+
+        var member = contract.Members.FirstOrDefault(m => m.Person.NationalId == nid);
+        if (member is not null)
+        {
+            staging.MatchStatus = HisPatientMatchStatus.MatchedMember;
+            staging.MatchedContractMemberId = member.Id;
+            staging.MatchedPersonId = member.PersonId;
+            staging.MatchedPerson = member.Person;
+            staging.DiscrepancyJson = BuildDiscrepancyJson(staging, member.Person);
+            return;
+        }
+
+        var person = await persons.GetByNationalIdAsync(nid, ct);
+        if (person is not null)
+        {
+            staging.MatchStatus = HisPatientMatchStatus.MatchedPerson;
+            staging.MatchedPersonId = person.Id;
+            staging.MatchedPerson = person;
+            staging.DiscrepancyJson = BuildDiscrepancyJson(staging, person);
+            return;
+        }
+
+        staging.MatchStatus = HisPatientMatchStatus.Unmatched;
+        staging.MatchedPerson = null;
+    }
+
+    private static string? BuildDiscrepancyJson(HisPatientStaging staging, Person person)
+    {
+        var diffs = new Dictionary<string, object>();
+        void Diff(string key, string? his, string? ours)
+        {
+            var a = (his ?? "").Trim();
+            var b = (ours ?? "").Trim();
+            if (a.Length == 0 || string.Equals(a, b, StringComparison.Ordinal)) return;
+            diffs[key] = new { his = a, nabz = b };
+        }
+
+        Diff("firstName", staging.FirstName, person.FirstName);
+        Diff("lastName", staging.LastName, person.LastName);
+        Diff("phone", staging.PhoneRaw, person.Mobile);
+        Diff("gender", staging.GenderNabz ?? staging.GenderRaw, person.Gender);
+        if (staging.BirthDate is DateOnly hisBd && person.BirthDate is DateOnly ourBd && hisBd != ourBd)
+            diffs["birthDate"] = new { his = hisBd.ToString("yyyy-MM-dd"), nabz = ourBd.ToString("yyyy-MM-dd") };
+        else if (staging.BirthDate is DateOnly onlyHis && person.BirthDate is null)
+            diffs["birthDate"] = new { his = onlyHis.ToString("yyyy-MM-dd"), nabz = (string?)null };
+
+        return diffs.Count == 0 ? null : JsonSerializer.Serialize(diffs);
+    }
+
+    /// <summary>برای Apply: فیلدهای HIS با Person مچ‌شده ادغام می‌شوند (نبض پر را خالی HIS بازنویسی نمی‌کند).</summary>
+    private static (string FirstName, string LastName, string? NationalId, string Mobile, string? Gender)
+        MergeStagingWithMatchedPerson(HisPatientStaging staging)
+    {
+        var person = staging.MatchedPerson;
+        var first = staging.FirstName.Trim().Length >= 2
+            ? staging.FirstName.Trim()
+            : (person?.FirstName ?? "").Trim();
+        var last = staging.LastName.Trim().Length >= 2
+            ? staging.LastName.Trim()
+            : (person?.LastName ?? "").Trim();
+        var nid = !string.IsNullOrWhiteSpace(staging.NationalId)
+            ? staging.NationalId
+            : person?.NationalId;
+        var phoneRaw = staging.PhoneRaw;
+        var phone = IranMobile.IsValid(IranMobile.Normalize(phoneRaw))
+            ? IranMobile.Normalize(phoneRaw)
+            : (person is not null && IranMobile.IsValid(IranMobile.Normalize(person.Mobile))
+                ? IranMobile.Normalize(person.Mobile)
+                : IranMobile.Normalize(phoneRaw));
+        var gender = staging.GenderNabz is "مرد" or "زن"
+            ? staging.GenderNabz
+            : (person?.Gender is "مرد" or "زن" ? person.Gender : staging.GenderNabz);
+        return (first, last, nid, phone, gender);
+    }
+
+    private static HisPatientStagingDto MapStagingDto(HisPatientStaging s)
+    {
+        var merged = MergeStagingWithMatchedPerson(s);
+        var missing = RosterCompleteness.MissingFields(
+            merged.FirstName, merged.LastName, merged.NationalId, merged.Mobile, merged.Gender);
+        return new HisPatientStagingDto(
+            s.Id, s.ExternalId, s.FirstName, s.LastName, s.NationalId,
+            s.PhoneRaw, s.GenderRaw, s.GenderNabz, s.BirthDate,
+            s.FatherName, s.MaritalStatus, s.MaritalStatusNabz,
+            s.Department, s.DepartmentNabz, s.JobCategory, s.JobCategoryNabz, s.PersonnelCode,
+            s.IsActive, s.MatchStatus.ToString(), s.MatchedPersonId, s.MatchedContractMemberId,
+            s.DiscrepancyJson, s.LastSyncedAt, s.AppliedAt,
+            missing.Count == 0 && s.IsActive, missing);
     }
 
     /// <summary>اگر مقدار گروه کد مسیر قرارداد/کاتالوگ باشد مسیر را override می‌کند؛ وگرنه false.</summary>
@@ -872,7 +1239,7 @@ public sealed class ContractService(
             ?? await contracts.GetByIdAsync(contractId, includeMembers: false, ct)
             ?? throw new InvalidOperationException("قرارداد یافت نشد.");
 
-        var formList = await forms.ListByClinicAsync(contract.ClinicId, ct);
+        var formList = await forms.ListByClinicAsync(contract.ClinicId, FormKind.PreAdmit, ct);
         var publishedForms = formList.Where(f => f.Status == FormPublishStatus.Published).ToList();
         if (publishedForms.Count == 0)
             return null;
@@ -1028,6 +1395,34 @@ public sealed class ContractService(
         return new ContractPartnerLogoUploadResult(stored.StorageKey, stored.FileName, stored.ContentType, stored.SizeBytes);
     }
 
+    /// <summary>ست/قطع پیوند با ExternalId؛ یک شناسه فقط روی یک قرارداد Active همان کلینیک.</summary>
+    private async Task ApplyHisInsuranceLinkAsync(CorporateContract contract, string? hisInsuranceExternalId, CancellationToken ct)
+    {
+        if (string.IsNullOrWhiteSpace(hisInsuranceExternalId))
+        {
+            contract.HisInsuranceExternalId = null;
+            contract.HisInsuranceCode = null;
+            contract.HisInsuranceTitle = null;
+            return;
+        }
+
+        var externalId = hisInsuranceExternalId.Trim();
+        var catalog = await hisInsurances.GetByClinicAndExternalIdAsync(contract.ClinicId, externalId, ct)
+            ?? throw new InvalidOperationException("این بیمه در کاتالوگ همگام‌شده نیست. اول فهرست بیمه‌ها را همگام کنید.");
+        if (!catalog.IsActive)
+            throw new InvalidOperationException("این بیمه در حال حاضر در بیمارستان غیرفعال است.");
+
+        var other = await contracts.FindActiveByHisInsuranceExternalIdAsync(
+            contract.ClinicId, externalId, excludeContractId: contract.Id, ct);
+        if (other is not null)
+            throw new InvalidOperationException(
+                $"این بیمه الان به قرارداد «{other.Title}» وصل است. اول آنجا را قطع کنید.");
+
+        contract.HisInsuranceExternalId = catalog.ExternalId;
+        contract.HisInsuranceCode = catalog.Code;
+        contract.HisInsuranceTitle = catalog.Title;
+    }
+
     private static ContractDto Map(CorporateContract c, int? memberCount = null) => new(
         c.Id, c.Code, c.Title, c.OrganizationName, c.Status.ToString(),
         c.Supervisor?.Person.Mobile,
@@ -1040,5 +1435,8 @@ public sealed class ContractService(
                 r.Id, r.LibraryPathwayId,
                 r.Title, r.Gender, r.MinAge, r.MaxAge, r.JobCategory, r.PathwayCode, r.Priority))
             .ToList(),
-        c.PartnerLogoStorageKey);
+        c.PartnerLogoStorageKey,
+        c.HisInsuranceExternalId,
+        c.HisInsuranceCode,
+        c.HisInsuranceTitle);
 }

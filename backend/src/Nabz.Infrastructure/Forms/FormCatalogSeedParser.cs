@@ -1,6 +1,6 @@
 /*
  File: backend/src/Nabz.Infrastructure/Forms/FormCatalogSeedParser.cs
- Description: پارس form-catalog.seed.json به FormPackageDto
+ Description: پارس form-catalog / clinical-form-catalog.seed.json به FormPackageDto
  Parent Dependencies: FormPackageDto
  */
 
@@ -88,7 +88,14 @@ public static class FormCatalogSeedParser
                 }
             }
 
-            forms.Add(new FormPackageFormDto(code, title, version, status, sortOrder, warning, audienceJson, sections, items));
+            var specialtyTags = f.TryGetProperty("specialtyTags", out var stEl) && stEl.ValueKind != JsonValueKind.Null
+                ? stEl.GetRawText()
+                : f.TryGetProperty("specialtyTagsJson", out var stj) && stj.ValueKind != JsonValueKind.Null
+                    ? (stj.ValueKind == JsonValueKind.String ? stj.GetString() : stj.GetRawText())
+                    : null;
+
+            forms.Add(new FormPackageFormDto(
+                code, title, version, status, sortOrder, warning, audienceJson, sections, items, specialtyTags));
         }
 
         return new FormPackageDto(schemaVersion, forms);

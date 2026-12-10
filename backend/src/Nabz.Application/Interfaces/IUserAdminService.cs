@@ -35,6 +35,7 @@ public interface IUserAdminService
         Guid? clinicId,
         Guid? contractId,
         string actor,
+        string? specialtyCode = null,
         CancellationToken ct = default);
     Task SetUserActiveAsync(bool actorIsPlatformAdmin, Guid userId, bool isActive, string actor, CancellationToken ct = default);
 }

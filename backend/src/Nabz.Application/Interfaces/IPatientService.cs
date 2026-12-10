@@ -64,6 +64,17 @@ public record OwnerIntakeSnapshotDto(
     /// <summary>درصد پیشرفت پیش‌نویس پرسشنامه (۰–۱۰۰)؛ برای نقشه راه قبل از intake کامل.</summary>
     int FormProgressPct = 0);
 
+/// <summary>خلاصهٔ پاسخ بالینی روی chart — بدون answers کامل.</summary>
+public record ClinicalChartSummaryDto(
+    Guid ResponseId,
+    Guid FormId,
+    string FormTitle,
+    string FormCode,
+    Guid AuthorUserId,
+    string Status,
+    DateTime? SubmittedAt,
+    int FilledCount);
+
 public record PatientChartDto(
     PatientDto Patient,
     string? FormStatus,
@@ -71,7 +82,9 @@ public record PatientChartDto(
     string? FormCode,
     IReadOnlyList<DocumentGroupDto> Documents,
     string? PortraitStorageKey,
-    IReadOnlyList<GpsPointDto> RecentGps);
+    IReadOnlyList<GpsPointDto> RecentGps,
+    Guid? OpenClinicalVisitId = null,
+    IReadOnlyList<ClinicalChartSummaryDto>? ClinicalSummaries = null);
 
 /// <summary>وضعیت پیش‌پذیرش برای ادمین — بدون متن پاسخ پزشکی.</summary>
 public record PatientIntakeStatusDto(

@@ -30,6 +30,7 @@ import { formatFaTime, toFaDigits } from "@/lib/persian";
 import { PatientMobileProfile } from "./PatientMobileProfile";
 import { PrintableEmrReport } from "./PrintableEmrReport";
 import { QrCodeVisual } from "./QrCodeVisual";
+import { SpecialistReportRunner } from "@/features/report-builder/SpecialistReportRunner";
 
 
 interface Props {
@@ -258,6 +259,19 @@ export function PatientWorkspace({ snapshot, selectedPatientId, onSelectPatient,
         </button>
       </div>
 
+      {patient.serverId ? (
+        <SpecialistReportRunner
+          clinicId={
+            snapshot.platform.clinics.find((c) => c.isCurrentTenant)?.id ??
+            snapshot.platform.clinics[0]?.id ??
+            ""
+          }
+          patientServerId={patient.serverId}
+          visitId={patient.openClinicalVisitId ?? undefined}
+        />
+      ) : null}
+
+      {/* Owner/legacy چاپ ثابت؛ پزشک از SpecialistReportRunner چاپ قالبی می‌گیرد */}
       {reportOpen && <PrintableEmrReport patient={patient} onClose={() => setReportOpen(false)} />}
 
       {historyOpen && (

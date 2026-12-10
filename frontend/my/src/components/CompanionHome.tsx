@@ -519,7 +519,8 @@ export function CompanionHome({
                   <div className="min-w-0 flex-1 pb-1">
                     <span className={`text-sm font-bold ${allDone ? "text-teal-900" : "text-slate-500"}`}>پرونده الکترونیک و تحلیل</span>
                     <p className="mt-0.5 text-[11px] leading-5 text-slate-400">
-                      {toFaDigits(patient.paraclinicResults.length)} نتیجه · {toFaDigits(patient.clinicalNotes.length)} گزارش پزشک
+                      {/* یادداشت آزاد پزشک از API حذف شده؛ فقط نتایج پاراکلینیک شمارش می‌شود */}
+                      {toFaDigits(patient.paraclinicResults.length)} نتیجه پاراکلینیک
                     </p>
                   </div>
                 </button>

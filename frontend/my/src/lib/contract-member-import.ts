@@ -74,7 +74,6 @@ export const REQUIRED_IMPORT_FIELDS: ImportFieldKey[] = [
   "lastName",
   "nationalId",
   "phone",
-  "birthDate",
   "gender",
 ];
 
@@ -298,9 +297,10 @@ function buildRow(lineNo: number, cols: string[], mapping: ColumnMapping): Impor
 
   const nationalId = normalizeNationalIdForImport(nidRaw);
   const phone = normalizeMobileForImport(phoneRaw);
+  // تاریخ تولد اختیاری؛ اگر پر باشد باید قابل پارس باشد
   const birthParsed = birthRaw
     ? parseShamsiBirthToIso(birthRaw)
-    : { ok: false as const, reason: "تاریخ تولد خالی است." };
+    : { ok: true as const, iso: null as string | null };
   const gender = normalizeGender(genderRaw);
   const maritalStatus = normalizeMaritalStatus(maritalRaw) ?? "";
   const department = normalizePersianLetters(deptRaw.trim());

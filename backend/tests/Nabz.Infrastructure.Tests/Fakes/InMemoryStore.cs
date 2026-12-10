@@ -18,6 +18,9 @@ public sealed class InMemoryStore
     public List<MultiSessionAlert> Alerts { get; } = [];
     public List<Clinic> Clinics { get; } = [];
     public List<ClinicStation> ClinicStations { get; } = [];
+    public List<HisInsurance> HisInsurances { get; } = [];
+    public List<HisExternalValueMap> HisExternalValueMaps { get; } = [];
+    public List<HisPatientStaging> HisPatientStagings { get; } = [];
     public List<CorporateContract> Contracts { get; } = [];
     public List<ContractMember> Members { get; } = [];
     public List<ContractSupervisor> Supervisors { get; } = [];
@@ -33,6 +36,8 @@ public sealed class InMemoryStore
     public List<FormItem> FormItems { get; } = [];
     public List<FormResponse> Responses { get; } = [];
     public List<FormAnswer> FormAnswers { get; } = [];
+    public List<ClinicalVisit> ClinicalVisits { get; } = [];
+    public List<PatientConceptValue> PatientConcepts { get; } = [];
     public List<IntakeDocumentGroup> DocumentGroups { get; } = [];
     public List<IntakeDocumentFile> DocumentFiles { get; } = [];
     public List<PatientPhoto> Photos { get; } = [];
@@ -42,6 +47,7 @@ public sealed class InMemoryStore
     public List<PlatformSettings> PlatformSettings { get; } = [];
     public List<PlatformAuditEntry> PlatformAudit { get; } = [];
     public List<SmsCampaignTemplate> SmsCampaignTemplates { get; } = [];
+    public List<ReportTemplate> ReportTemplates { get; } = [];
     public List<ApiAbuseIncident> ApiAbuseIncidents { get; } = [];
 
     /// <summary>همگام‌سازی navigationهای تغییر یافته در حافظه با لیست‌های flat برای fake repository.</summary>

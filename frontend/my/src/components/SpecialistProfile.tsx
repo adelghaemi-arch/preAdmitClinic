@@ -5,35 +5,26 @@
  */
 import { ResultAttachment } from "./ResultAttachment";
 
-import { AppInput, AppTextarea } from "@/components/AppInput";
+import { AppInput } from "@/components/AppInput";
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import {
   AlertTriangle,
-  CheckCircle2,
-  ClipboardCheck,
-  FilePlus2,
   FlaskConical,
   FolderOpen,
-  Navigation,
   Pill,
-  Plus,
   Search,
   ShieldAlert,
-  Smartphone,
-  Sparkles,
   Stethoscope,
-  Trash2,
-  Users,
 } from "lucide-react";
 import type { ClinicSnapshot, PatientFullDto, PatientIntakeDocumentGroup } from "@/types/clinic";
-import type { PrescriptionItem } from "@/types/clinic";
 import { formatFaTime, toFaDigits } from "@/lib/persian";
 import { FormResponseSummary } from "./FormResponseSummary";
 import { IntakeFileThumbGrid } from "./IntakeFileThumbGrid";
 import type { SpecialistDirectoryRow } from "@/lib/specialist-patient-map";
 import { intakeDocumentLabelFa, isIntakeDocumentType } from "@/lib/intake-documents";
+import { SpecialistReportRunner } from "@/features/report-builder/SpecialistReportRunner";
 
-type SpecialistSection = "waiting" | "brief" | "notes" | "complete";
+type SpecialistSection = "waiting" | "brief";
 
 interface SpecialistProfileProps {
   snapshot: ClinicSnapshot;
@@ -61,7 +52,7 @@ function groupDocumentsByType(docs: PatientIntakeDocumentGroup[] | undefined) {
 
 export function SpecialistProfile({
   snapshot,
-  onSwitchToPatientMobile,
+  onSwitchToPatientMobile: _onSwitchToPatientMobile,
   onAction,
   busy,
   initialSection = "brief",
@@ -70,6 +61,8 @@ export function SpecialistProfile({
   initialPatientId,
   sessionUserId,
 }: SpecialistProfileProps) {
+  // _onSwitchToPatientMobile تا پذیرش/مسیر V2 در props می‌ماند؛ در demock v1 مصرف ندارد
+  void _onSwitchToPatientMobile;
   const specialistStaff = useMemo(
     () => snapshot.staff.filter((s) => s.role === "specialist" && s.isActive && s.roomCode),
     [snapshot.staff]
@@ -102,14 +95,12 @@ export function SpecialistProfile({
   const [activeStaffId, setActiveStaffId] = useState<number>(
     defaultDoc?.id ?? 1
   );
-  // اتمام ویزیت صف‌محور فعلاً خارج از دامنه است
   const [section, setLocalSection] = useState<SpecialistSection>(
-    initialSection === "complete" ? "waiting" : initialSection
+    initialSection === "brief" ? "brief" : "waiting"
   );
   const setSection = (next: SpecialistSection) => {
-    const safe = next === "complete" ? "waiting" : next;
-    setLocalSection(safe);
-    onSectionChange?.(safe);
+    setLocalSection(next);
+    onSectionChange?.(next);
   };
 
   const activeDoctor =
@@ -157,7 +148,6 @@ export function SpecialistProfile({
 
   const [directory, setDirectory] = useState<SpecialistDirectoryRow[]>([]);
   const [directoryQuery, setDirectoryQuery] = useState("");
-  const [onlyMyRoomToday, setOnlyMyRoomToday] = useState(false);
   const [directoryBusy, setDirectoryBusy] = useState(false);
   const [directoryError, setDirectoryError] = useState("");
   const [chartBusy, setChartBusy] = useState(false);
@@ -197,13 +187,8 @@ export function SpecialistProfile({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [section]);
 
-  const roomTodayIds = useMemo(() => new Set(myPatients.map((x) => x.patient.id)), [myPatients]);
-
-  const visibleDirectory = useMemo(() => {
-    if (!onlyMyRoomToday) return directory;
-    // فیلتر اختیاری: فقط کسانی که امروز در صف اتاق این پزشک هستند
-    return directory.filter((row) => roomTodayIds.has(row.localId));
-  }, [directory, onlyMyRoomToday, roomTodayIds]);
+  // فیلتر صف اتاق تا پذیرش V2 خاموش است — همیشه فهرست کامل API
+  const visibleDirectory = directory;
 
   const hydratedPatient =
     snapshot.patients.find((p) => p.id === selectedPatientId) ??
@@ -259,25 +244,6 @@ export function SpecialistProfile({
     }
   };
 
-  // Clinical Note Form State
-  const [chiefComplaint, setChiefComplaint] = useState(
-    "معاینه تخصصی در مسیر چکاپ یک‌روزه و بررسی یافته‌های قبلی"
-  );
-  const [examFindings, setExamFindings] = useState("");
-  const [diagnosis, setDiagnosis] = useState("");
-  const [referralNote, setReferralNote] = useState("");
-  const [urgentRoomCode, setUrgentRoomCode] = useState("");
-  const [prescriptions, setPrescriptions] = useState<PrescriptionItem[]>([]);
-
-  const [rxDrug, setRxDrug] = useState("");
-  const [rxDosage, setRxDosage] = useState("");
-  const [rxInst, setRxInst] = useState("");
-  const [rxDur, setRxDur] = useState("۱ ماه");
-
-  const [feedbackBanner, setFeedbackBanner] = useState("");
-  const [completedPatientIdForPreview, setCompletedPatientIdForPreview] =
-    useState<number | null>(null);
-
   const handleDoctorSwitch = (staffId: number) => {
     setActiveStaffId(staffId);
     const nextDoc = specialistStaff.find((s) => s.id === staffId);
@@ -301,93 +267,6 @@ export function SpecialistProfile({
     }
   };
 
-  const applyQuickClinicalTemplate = () => {
-    setExamFindings("وضعیت عمومی:\nعلائم حیاتی:\nیافته‌های معاینه تخصصی:\nبررسی نتایج تشخیصی:");
-  };
-
-  const addPrescriptionRow = () => {
-    if (!rxDrug.trim()) return;
-    setPrescriptions((prev) => [
-      ...prev,
-      {
-        drug: rxDrug.trim(),
-        dosage: rxDosage.trim() || "طبق دستور",
-        instruction: rxInst.trim() || "روزانه",
-        duration: rxDur.trim() || "۱ ماه",
-      },
-    ]);
-    setRxDrug("");
-    setRxDosage("");
-    setRxInst("");
-  };
-
-  const handleSaveNoteAndOrders = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!activeEntry || !activeDoctor) return;
-
-    await onAction({
-      action: "SAVE_CLINICAL_NOTE_AND_ORDERS",
-      patientId: activeEntry.patient.id,
-      stationId: activeEntry.myStation.id,
-      roomCode: doctorRoomCode,
-      doctorName: activeDoctor.fullName,
-      specialty: activeDoctor.specialtyOrDept,
-      chiefComplaint,
-      examFindings: examFindings.trim() || "معاینه تخصصی انجام شد.",
-      diagnosis: diagnosis.trim() || "تحت نظر و پیگیری درمانی",
-      prescriptions,
-      referralNote,
-      addUrgentRoomCode: urgentRoomCode || undefined,
-    });
-
-    setFeedbackBanner(
-      urgentRoomCode
-        ? "معاینه، تشخیص و نسخه ثبت شد و ایستگاه ارجاع جدید به مسیر امروز سلامتجو اضافه گردید."
-        : "معاینه، تشخیص و نسخه دارویی در پرونده لحظه‌ای سلامتجو ثبت گردید."
-    );
-    setUrgentRoomCode("");
-    // بدون صف/اتمام ویزیت: بعد از ثبت به فهرست بیماران برگرد
-    setSection("waiting");
-    setTimeout(() => setFeedbackBanner(""), 4500);
-  };
-
-  const handleCallPatientIn = async (patientId: number, stationId: number) => {
-    if (!activeDoctor) return;
-    await onAction({
-      action: "CALL_PATIENT_IN",
-      patientId,
-      stationId,
-      doctorName: activeDoctor.fullName,
-    });
-    setSelectedPatientId(patientId);
-    setFeedbackBanner(`فراخوان ورود به مطب برای سلامتجو ارسال شد؛ وضعیت به «در حال معاینه» تغییر کرد.`);
-    setTimeout(() => setFeedbackBanner(""), 4000);
-  };
-
-  const handleCompleteStation = async () => {
-    if (!activeEntry) return;
-    await onAction({
-      action: "COMPLETE_SPECIALIST_STATION",
-      patientId: activeEntry.patient.id,
-      stationId: activeEntry.myStation.id,
-    });
-    setCompletedPatientIdForPreview(activeEntry.patient.id);
-    setFeedbackBanner(
-      `اتمام ویزیت «${activeEntry.patient.fullName}» تایید شد! ایستگاه در گوشی سلامتجو سبز شد و نقشه ایستگاه بعدی خودکار باز گردید.`
-    );
-  };
-
-  // Detect allergy conflict in typed drug
-  const allergyConflict = useMemo(() => {
-    if (!activeEntry || !rxDrug.trim()) return null;
-    const lower = rxDrug.trim().toLowerCase();
-    return activeEntry.patient.allergies.find(
-      (a) =>
-        a.substance.toLowerCase().includes(lower) ||
-        lower.includes(a.substance.slice(0, 5).toLowerCase())
-    );
-  }, [activeEntry, rxDrug]);
-
   return (
     <div className="module-content space-y-5">
       {/* Right-hand RTL Specialist Sidebar */}
@@ -397,7 +276,7 @@ export function SpecialistProfile({
       <section className="min-w-0 space-y-5">
         <div className="module-toolbar">
           <div className={embedded ? "hidden" : "section-tabs"}>
-            {([['waiting', 'فهرست بیماران'], ['brief', 'خلاصه پرونده'], ['notes', 'معاینه و نسخه']] as const).map(([id, title]) => <button type="button" key={id} onClick={() => setSection(id)} className={section === id ? 'active' : ''}>{title}</button>)}
+            {([['waiting', 'فهرست بیماران'], ['brief', 'خلاصه پرونده']] as const).map(([id, title]) => <button type="button" key={id} onClick={() => setSection(id)} className={section === id ? 'active' : ''}>{title}</button>)}
           </div>
           <div className="flex flex-wrap items-center gap-2">
             {specialistStaff.length > 0 && (
@@ -410,24 +289,6 @@ export function SpecialistProfile({
             )}
           </div>
         </div>
-
-        {feedbackBanner && (
-          <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-emerald-300 bg-emerald-50 p-4 text-xs font-bold text-emerald-900">
-            <span>{feedbackBanner}</span>
-            {completedPatientIdForPreview && (
-              <button
-                type="button"
-                onClick={() =>
-                  onSwitchToPatientMobile(completedPatientIdForPreview)
-                }
-                className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 px-3.5 py-2 text-xs font-bold text-white hover:bg-emerald-700"
-              >
-                <Smartphone className="h-4 w-4" />
-                مشاهده مسیر به‌روزشده سلامتجو
-              </button>
-            )}
-          </div>
-        )}
 
         {/* ================= 1. PATIENT DIRECTORY (UC-SPC-01/02) ================= */}
         {section === "waiting" && (
@@ -470,15 +331,7 @@ export function SpecialistProfile({
               >
                 همه
               </button>
-              <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-[11px] font-semibold text-slate-700">
-                <input
-                  type="checkbox"
-                  checked={onlyMyRoomToday}
-                  onChange={(e) => setOnlyMyRoomToday(e.target.checked)}
-                  className="rounded border-slate-300"
-                />
-                فقط امروز در مطب من
-              </label>
+              {/* فیلتر صف اتاق (stations) تا پذیرش V2 خارج از دامنه است */}
             </form>
 
             {directoryError && (
@@ -503,9 +356,7 @@ export function SpecialistProfile({
                   {visibleDirectory.length === 0 && !directoryBusy ? (
                     <tr>
                       <td colSpan={6} className="px-2 py-8 text-center text-slate-500">
-                        {onlyMyRoomToday
-                          ? "بیماری با فیلتر «امروز در مطب من» یافت نشد."
-                          : "بیماری در فهرست نیست؛ عبارت جستجو را تغییر دهید یا «همه» را بزنید."}
+                        بیماری در فهرست نیست؛ عبارت جستجو را تغییر دهید یا «همه» را بزنید.
                       </td>
                     </tr>
                   ) : (
@@ -603,16 +454,23 @@ export function SpecialistProfile({
                 >
                   بازگشت به فهرست
                 </button>
-                <button
-                  type="button"
-                  onClick={() => setSection("notes")}
-                  className="rounded-xl bg-sky-600 px-4 py-2 text-xs font-extrabold text-white hover:bg-sky-700"
-                >
-                  ثبت معاینه و نسخه جدید
-                </button>
+                <p className="rounded-xl border border-sky-200 bg-sky-50 px-3 py-2 text-[11px] font-semibold text-sky-900">
+                  مستندسازی و ویزیت از منوی «فرم‌های بالینی و ویزیت»
+                </p>
               </div>
-              {/* اتمام ویزیت صف‌محور فعلاً مخفی است */}
             </div>
+
+            {activeEntry.patient.serverId ? (
+              <SpecialistReportRunner
+                clinicId={
+                  snapshot.platform.clinics.find((c) => c.isCurrentTenant)?.id ??
+                  snapshot.platform.clinics[0]?.id ??
+                  ""
+                }
+                patientServerId={activeEntry.patient.serverId}
+                visitId={activeEntry.patient.openClinicalVisitId ?? undefined}
+              />
+            ) : null}
 
             {/* PROMINENT RED ALLERGY ALERT BANNER */}
             {activeEntry.patient.allergies.length > 0 ? (
@@ -697,12 +555,37 @@ export function SpecialistProfile({
                 <div className="rounded-2xl border border-sky-200 bg-white p-4 shadow-2xs">
                   <h2 className="flex items-center gap-2 text-sm font-extrabold text-slate-900">
                     <Stethoscope className="h-4 w-4 text-sky-600" />
-                    تشخیص و یادداشت سایر متخصصینی که امروز سلامتجو را دیده‌اند
+                    خلاصه فرم‌های بالینی جلسهٔ باز / یادداشت همکاران
                   </h2>
-                  {activeEntry.patient.clinicalNotes.length === 0 ? (
+                  {(activeEntry.patient.clinicalChartSummaries?.length ?? 0) > 0 ? (
+                    <div className="mt-3 space-y-2">
+                      {activeEntry.patient.clinicalChartSummaries!.map((s) => (
+                        <div
+                          key={s.responseId}
+                          className="rounded-xl border border-sky-100 bg-sky-50/60 p-3 text-xs"
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="font-extrabold text-sky-950">{s.formTitle}</span>
+                            <span className="rounded-md bg-white px-2 py-0.5 text-[11px] font-bold text-slate-600">
+                              {s.status} · {toFaDigits(s.filledCount)} فیلد
+                            </span>
+                          </div>
+                          <p className="mt-1 text-[11px] text-slate-500">
+                            کد {s.formCode}
+                            {s.submittedAt
+                              ? ` · ارسال ${formatFaTime(s.submittedAt)}`
+                              : " · پیش‌نویس"}
+                          </p>
+                        </div>
+                      ))}
+                      <p className="text-[11px] text-slate-500">
+                        جزئیات کامل در «فرم‌های بالینی و ویزیت».
+                      </p>
+                    </div>
+                  ) : activeEntry.patient.clinicalNotes.length === 0 ? (
                     <p className="mt-2 text-xs text-slate-500">
-                      شما اولین پزشک متخصص ویزیت‌کننده این سلامتجو در مسیر امروز
-                      هستید.
+                      یادداشت آزاد دیگر در API ذخیره نمی‌شود. برای مستندسازی و دیدن
+                      پاسخ همکاران به «فرم‌های بالینی و ویزیت» بروید.
                     </p>
                   ) : (
                     <div className="mt-3 space-y-3">
@@ -724,8 +607,7 @@ export function SpecialistProfile({
                               ساعت {formatFaTime(note.createdAt)}
                             </span>
                           </div>
-                          <p className="mt-2 leading-relaxed text-slate-700">
-                            <span className="font-bold">معاینه:</span>{" "}
+                          <p className="mt-2 leading-relaxed text-slate-700">                            <span className="font-bold">معاینه:</span>{" "}
                             {note.examFindings}
                           </p>
                           <p className="mt-1.5 rounded-lg bg-white p-2.5 font-semibold text-slate-900">
@@ -913,322 +795,6 @@ export function SpecialistProfile({
           </div>
         )}
 
-        {/* ================= 3. CLINICAL NOTES & ORDERS ================= */}
-        {section === "notes" && activeEntry && (
-          <form
-            onSubmit={handleSaveNoteAndOrders}
-            className="space-y-4 rounded-2xl border border-slate-200 bg-white p-5 shadow-2xs"
-          >
-            {(activeEntry.myStation.status === "waiting" ||
-              activeEntry.myStation.status === "checked_in") && (
-              <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-200 bg-amber-50 px-3.5 py-3 text-xs text-amber-950">
-                <span>
-                  ویزیت هنوز شروع نشده است. ابتدا سلامتجو را به داخل مطب فراخوانید.
-                </span>
-                <button
-                  type="button"
-                  disabled={busy}
-                  onClick={() =>
-                    handleCallPatientIn(
-                      activeEntry.patient.id,
-                      activeEntry.myStation.id
-                    )
-                  }
-                  className="rounded-lg bg-emerald-600 px-3 py-1.5 text-[11px] font-bold text-white hover:bg-emerald-700 disabled:opacity-50"
-                >
-                  فراخوان به داخل مطب
-                </button>
-              </div>
-            )}
-            <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 pb-3">
-              <div>
-                <h1 className="text-lg font-extrabold text-slate-900">
-                  ثبت معاینه، تشخیص، نسخه و ارجاع جدید برای{" "}
-                  {activeEntry.patient.fullName}
-                </h1>
-                <p className="mt-0.5 text-xs text-slate-500">
-                  اطلاعات ثبت‌شده بلافاصله به پرونده تجمیعی امروز و پنل متخصص بعدی
-                  افزوده می‌شود.
-                </p>
-              </div>
-
-              <button
-                type="button"
-                onClick={applyQuickClinicalTemplate}
-                className="inline-flex items-center gap-1.5 rounded-xl border border-sky-200 bg-sky-50 px-3.5 py-2 text-xs font-bold text-sky-700 hover:bg-sky-100"
-              >
-                <Sparkles className="h-4 w-4" />
-                درج ساختار شرح معاینه
-              </button>
-            </div>
-
-            {/* Inline Allergy Reminder */}
-            {activeEntry.patient.allergies.length > 0 && (
-              <div className="flex items-center gap-2 rounded-xl border border-red-300 bg-red-50 px-3.5 py-2 text-xs font-bold text-red-800">
-                <AlertTriangle className="h-4 w-4 text-red-600" />
-                توجه هنگام نسخه‌نویسی: سلامتجو حساسیت شدید به «
-                {activeEntry.patient.allergies
-                  .map((a) => a.substance)
-                  .join("، ")}
-                » دارد!
-              </div>
-            )}
-
-            <div className="grid gap-4 md:grid-cols-2">
-              <div>
-                <label className="mb-1 block text-xs font-bold text-slate-700">
-                  شکایت اصلی / علت ارجاع
-                </label>
-                <AppInput
-                  type="text"
-                  value={chiefComplaint}
-                  onChange={(e) => setChiefComplaint(e.target.value)}
-                  className="w-full rounded-xl border border-slate-200 px-3.5 py-2.5 text-xs"
-                />
-              </div>
-              <div>
-                <label className="mb-1 block text-xs font-bold text-slate-700">
-                  یادداشت خطابی به متخصص بعدی (اختیاری)
-                </label>
-                <AppInput
-                  type="text"
-                  value={referralNote}
-                  onChange={(e) => setReferralNote(e.target.value)}
-                  placeholder="مثلاً: از نظر ریوی و قلبی بلامانع جهت اقدامات دندانپزشکی"
-                  className="w-full rounded-xl border border-slate-200 px-3.5 py-2.5 text-xs"
-                />
-              </div>
-            </div>
-
-            <div>
-              <label className="mb-1 block text-xs font-bold text-slate-700">
-                یافته‌های معاینه بالینی
-              </label>
-              <AppTextarea
-                rows={3}
-                required
-                value={examFindings}
-                onChange={(e) => setExamFindings(e.target.value)}
-                placeholder="سمع قلب و ریه، علائم حیاتی، یافته‌های معاینه تخصصی..."
-                className="w-full rounded-xl border border-slate-200 p-3 text-xs leading-relaxed"
-              />
-            </div>
-
-            <div>
-              <label className="mb-1 block text-xs font-bold text-slate-700">
-                تشخیص نهایی پزشک متخصص
-              </label>
-              <AppTextarea
-                rows={2}
-                required
-                value={diagnosis}
-                onChange={(e) => setDiagnosis(e.target.value)}
-                placeholder="تشخیص قطعی یا افتراقی..."
-                className="w-full rounded-xl border border-slate-200 p-3 text-xs leading-relaxed"
-              />
-            </div>
-
-            {/* E-Prescription Builder */}
-            <div className="rounded-xl border border-slate-200 bg-slate-50 p-4">
-              <div className="text-xs font-extrabold text-slate-800">
-                نسخه دارویی الکترونیک امروز
-              </div>
-
-              {prescriptions.length > 0 && (
-                <div className="mt-2.5 space-y-1.5">
-                  {prescriptions.map((rx, idx) => (
-                    <div
-                      key={idx}
-                      className="flex items-center justify-between rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs"
-                    >
-                      <div>
-                        <span className="font-bold text-slate-900">
-                          {rx.drug}
-                        </span>{" "}
-                        ({rx.dosage}) — {rx.instruction} | مدت: {rx.duration}
-                      </div>
-                      <button
-                        type="button"
-                        onClick={() =>
-                          setPrescriptions((prev) =>
-                            prev.filter((_, i) => i !== idx)
-                          )
-                        }
-                        className="text-slate-400 hover:text-red-600"
-                      >
-                        <Trash2 className="h-4 w-4" />
-                      </button>
-                    </div>
-                  ))}
-                </div>
-              )}
-
-              <div className="mt-3 grid gap-2 sm:grid-cols-4">
-                <AppInput
-                  type="text"
-                  value={rxDrug}
-                  onChange={(e) => setRxDrug(e.target.value)}
-                  placeholder="نام دارو"
-                  className="rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs"
-                />
-                <AppInput
-                  type="text"
-                  value={rxDosage}
-                  onChange={(e) => setRxDosage(e.target.value)}
-                  placeholder="دوز (مثلاً ۱۰ میلی‌گرم)"
-                  className="rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs"
-                />
-                <AppInput
-                  type="text"
-                  value={rxInst}
-                  onChange={(e) => setRxInst(e.target.value)}
-                  placeholder="دستور مصرف"
-                  className="rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs"
-                />
-                <div className="flex gap-1.5">
-                  <AppInput
-                    type="text"
-                    value={rxDur}
-                    onChange={(e) => setRxDur(e.target.value)}
-                    placeholder="مدت"
-                    className="w-full rounded-lg border border-slate-200 bg-white px-2.5 py-2 text-xs"
-                  />
-                  <button
-                    type="button"
-                    onClick={addPrescriptionRow}
-                    className="inline-flex shrink-0 items-center gap-1 rounded-lg bg-slate-800 px-3 py-2 text-xs font-bold text-white hover:bg-slate-900"
-                  >
-                    <Plus className="h-3.5 w-3.5" />
-                    دارو
-                  </button>
-                </div>
-              </div>
-
-              {allergyConflict && (
-                <div className="mt-2 rounded-lg bg-red-600 px-3 py-1.5 text-xs font-bold text-white">
-                  هشدار تداخل حساسیت دارویی: سلامتجو به «
-                  {allergyConflict.substance}» حساسیت دارد!
-                </div>
-              )}
-            </div>
-
-            {/* Add New Urgent Station to Today's Pathway */}
-            <div className="rounded-xl border border-purple-200 bg-purple-50/60 p-4">
-              <label className="block text-xs font-extrabold text-purple-950">
-                افزودن ایستگاه جدید (ارجاع فوری پاراکلینیک یا مشاوره تکمیلی) به مسیر
-                امروز سلامتجو:
-              </label>
-              <p className="mt-0.5 text-[11px] text-purple-800">
-                در صورت انتخاب، این ایستگاه بلافاصله پس از اتاق شما در تایم‌لاین
-                موبایل سلامتجو درج می‌گردد.
-              </p>
-              <select
-                value={urgentRoomCode}
-                onChange={(e) => setUrgentRoomCode(e.target.value)}
-                className="mt-2 w-full rounded-xl border border-purple-200 bg-white px-3.5 py-2 text-xs font-bold text-slate-800 md:w-96"
-              >
-                <option value="">بدون افزودن ایستگاه جدید</option>
-                {snapshot.rooms
-                  // فقط ایستگاه‌های فعال کاتالوگ (UC-ADM-25)
-                  .filter((r) => r.isActive !== false && r.code !== doctorRoomCode)
-                  .map((r) => (
-                    <option key={r.code} value={r.code}>
-                      افزودن فوری: {r.name} (طبقه {toFaDigits(r.floor)}، اتاق{" "}
-                      {r.roomNumber})
-                    </option>
-                  ))}
-              </select>
-            </div>
-
-            <div className="flex flex-wrap gap-3 pt-2">
-              <button
-                type="submit"
-                disabled={busy}
-                className="rounded-xl bg-sky-600 px-6 py-3 text-xs font-extrabold text-white shadow-xs hover:bg-sky-700 disabled:opacity-50"
-              >
-                ثبت معاینه، تشخیص و دستورات در پرونده امروز
-              </button>
-              <button
-                type="button"
-                onClick={() => setSection("waiting")}
-                className="rounded-xl border border-slate-200 bg-white px-5 py-3 text-xs font-extrabold text-slate-700 hover:bg-slate-50"
-              >
-                بازگشت به فهرست بیماران
-              </button>
-            </div>
-          </form>
-        )}
-
-        {/* اتمام ویزیت / نقشه ایستگاه بعد — فعلاً خارج از دامنه (بدون صف) */}
-        {false && section === "complete" && activeEntry && (
-          <div className="rounded-2xl border border-slate-200 bg-white p-6 shadow-2xs">
-            <div className="mx-auto max-w-2xl text-center">
-              <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl bg-emerald-100 text-emerald-700">
-                <CheckCircle2 className="h-8 w-8" />
-              </div>
-              <h1 className="mt-3 text-xl font-extrabold text-slate-900">
-                تایید اتمام ویزیت و هدایت خودکار سلامتجو به ایستگاه بعدی
-              </h1>
-              <p className="mt-1.5 text-xs leading-relaxed text-slate-600">
-                با زدن دکمه زیر، ایستگاه «{activeEntry.myStation.roomName}» برای{" "}
-                <strong>{activeEntry.patient.fullName}</strong> در گوشی موبایل او{" "}
-                <span className="font-bold text-emerald-700">سبز</span> می‌شود و
-                نقشه مسیر حرکت به ایستگاه بعدی به صورت خودکار روی صفحه موبایل
-                سلامتجو باز می‌گردد.
-              </p>
-
-              {/* Show Next Station Preview */}
-              <div className="mt-5 rounded-2xl border border-slate-200 bg-slate-50 p-4 text-right text-xs">
-                <div className="font-bold text-slate-700">
-                  وضعیت مسیر {activeEntry.patient.fullName}:
-                </div>
-                <div className="mt-2.5 flex flex-wrap gap-2">
-                  {activeEntry.patient.stations.map((st) => (
-                    <span
-                      key={st.id}
-                      className={`rounded-xl px-3 py-1.5 font-bold ${
-                        st.status === "completed"
-                          ? "bg-emerald-100 text-emerald-800"
-                          : st.id === activeEntry.myStation.id
-                            ? "bg-sky-600 text-white"
-                            : "bg-white text-slate-600 border border-slate-200"
-                      }`}
-                    >
-                      {toFaDigits(st.stepOrder)}. {st.roomName}
-                    </span>
-                  ))}
-                </div>
-              </div>
-
-              <div className="mt-6 flex flex-col items-center justify-center gap-3 sm:flex-row">
-                <button
-                  type="button"
-                  disabled={
-                    busy || activeEntry.myStation.status === "completed"
-                  }
-                  onClick={handleCompleteStation}
-                  className="inline-flex w-full items-center justify-center gap-2 rounded-2xl bg-emerald-600 px-6 py-4 text-sm font-extrabold text-white shadow-md transition hover:bg-emerald-700 disabled:opacity-50 sm:w-auto"
-                >
-                  <Navigation className="h-5 w-5" />
-                  {activeEntry.myStation.status === "completed"
-                    ? "این ایستگاه قبلاً سبز و تکمیل شده است"
-                    : "تایید اتمام ویزیت و باز کردن نقشه ایستگاه بعد در گوشی سلامتجو"}
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() =>
-                    onSwitchToPatientMobile(activeEntry.patient.id)
-                  }
-                  className="inline-flex w-full items-center justify-center gap-2 rounded-2xl border border-sky-300 bg-sky-50 px-5 py-4 text-xs font-extrabold text-sky-800 hover:bg-sky-100 sm:w-auto"
-                >
-                  <Smartphone className="h-4 w-4" />
-                  باز کردن پرونده سلامتجو
-                </button>
-              </div>
-            </div>
-          </div>
-        )}
       </section>
     </div>
   );

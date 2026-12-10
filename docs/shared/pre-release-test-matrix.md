@@ -117,6 +117,10 @@ flowchart LR
 | TC-SPC-04 | UC-SPC-04 | specialist | بیمار با intake | باز کردن پرونده | صفحهٔ chart بدون خطای API | |
 | TC-SPC-05 | UC-SPC-05 | specialist | پاسخ submitted | مشاهده پاسخ‌های پیش‌پذیرش | فیلدها با ارسال مالک هم‌خوان | |
 | TC-SPC-06 | UC-SPC-06 | specialist | مدرک/عکس موجود | تب مدارک و عکس | فایل‌ها و عکس قابل مشاهده | |
+| TC-SPC-14 | UC-SPC-14 | specialist | قالب Published (+ ترجیحاً emr-basic-v2) + بیمار با/بدون visit | خلاصه پرونده → اجرا؛ چاپ از رندر؛ Admin پیش‌نمایش | رندر قطعی؛ clinical در Specialist پر/خالی؛ Admin بدون clinical؛ stub غیرفعال؛ Owner بدون اجرای قالب | |
+| TC-SPC-15 | UC-SPC-15 | specialist | visit باز + پاسخ draft/submit | باز کردن chart بیمار | `clinicalSummaries` و `openClinicalVisitId` در پاسخ chart | |
+| TC-SPC-16 | UC-SPC-16 | specialist | visit باز | اتمام ویزیت از clinical-forms؛ تلاش Save بعد از close | ClosedAt ست؛ Save رد؛ شروع ویزیت جدید visit جدا | |
+| TC-SPC-17 | UC-SPC-17 | specialist | — | nav مطب؛ باز کردن alias notes/complete | فقط dashboard + clinical-forms + records؛ هدایت به hub فرم بالینی | |
 
 ---
 
@@ -146,6 +150,8 @@ flowchart LR
 | TC-ADM-12 | UC-ADM-12 | admin | دادهٔ مانیتور | داشبورد کلیات/قیف؛ فیلتر شروع/تکمیل پرسشنامه | FormDraft/FormSubmitted و badge پیشرفت منطقی | |
 | TC-ADM-13 | UC-ADM-13 | admin | پرونده موجود | مشاهده پرونده از مانیتور | وضعیت پیش‌پذیرش درست | |
 | TC-ADM-26 | UC-ADM-26 | admin | عضو با پرسشنامه Submitted | دکمه PDF → مودال → دانلود از API | PDF وکتور Chromium؛ عنوان کلینیک؛ بدون همکار سازمانی؛ متن قابل‌جستجو؛ بدون LinkedPatient خطا | |
+| TC-ADM-28 | UC-ADM-28 | admin | لاگین ادمین | `report-templates` → ذخیره Draft با JSON معتبر | قالب در فهرست؛ منبع غیرمجاز رد | |
+| TC-ADM-29 | UC-ADM-29 | admin | قالب Draft | انتشار قالب | Status=Published؛ پزشک در کمبو اجرا می‌بیند | |
 | TC-ADM-14 | UC-ADM-14 | platform | env غیر-prod | ریست فکتوری پلتفرم با OTP (یا re-seed سرور) | قفل در production؛ DB+آپلود به حالت seed؛ UI ادمین کلینیک دکمهٔ ریست mock ندارد | |
 | TC-ADM-15 | UC-ADM-15 | admin | کاربران seed | فهرست کاربران کلینیک | کاربران Platform در لیست **نیستند** | |
 | TC-ADM-16 | UC-ADM-16 | admin | — | ایجاد کاربر specialist/admin | نقش Platform قابل انتصاب نیست | |
@@ -198,9 +204,10 @@ flowchart LR
 2. TC-AUTH-01 + TC-AUTH-06
 3. TC-ADM-01 → TC-ADM-04 → TC-ADM-08 → TC-ADM-10
 4. TC-OWN-01 → TC-OWN-04 → TC-OWN-05 → TC-OWN-09 → TC-OWN-10
-5. TC-SPC-01 → TC-SPC-05 → TC-SPC-06
-6. TC-ADM-12 + TC-SUP-02
-7. TC-PLT-07 + TC-PLT-09
+5. TC-SPC-01 → TC-SPC-05 → TC-SPC-06 → TC-SPC-15 → TC-SPC-16 → TC-SPC-17
+6. TC-ADM-28 → TC-ADM-29 → TC-SPC-14
+7. TC-ADM-12 + TC-SUP-02
+8. TC-PLT-07 + TC-PLT-09
 
 ---
 

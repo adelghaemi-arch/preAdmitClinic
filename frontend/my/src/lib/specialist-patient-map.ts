@@ -4,9 +4,11 @@
  Parent Dependencies: api/patients, api/roles, types/clinic
  */
 
-import type { ApiPatientDto, PatientChartApi } from "@/lib/api/patients";
+import type { ApiPatientDto, ClinicalChartSummaryApi, PatientChartApi } from "@/lib/api/patients";
 import { guidToNumericId } from "@/lib/api/roles";
 import type { FormResponse, PatientFullDto, PatientIntakeDocumentGroup } from "@/types/clinic";
+
+export type { ClinicalChartSummaryApi };
 
 export interface SpecialistDirectoryRow {
   serverId: string;
@@ -69,29 +71,45 @@ export function mapApiPatientToStub(dto: ApiPatientDto): PatientFullDto {
     journeyIntroSeen: row.intakeCompleted,
     stations: [],
     clinicalNotes: [],
+    clinicalChartSummaries: [],
+    openClinicalVisitId: null,
     paraclinicResults: [],
     alerts: [],
     intakeDocuments: [],
   };
 }
 
-/** ادغام chart + پاسخ submitted + مدارک در PatientFullDto */
+export interface SpecialistChartMerge {
+  patient: PatientFullDto;
+  openClinicalVisitId: string | null;
+  clinicalSummaries: ClinicalChartSummaryApi[];
+}
+
+/** ادغام chart + پاسخ submitted + مدارک + خلاصه بالینی visit باز */
 export function mergeSpecialistChart(
   chart: PatientChartApi,
   formResponse: FormResponse | null,
   documents: PatientIntakeDocumentGroup[]
-): PatientFullDto {
+): SpecialistChartMerge {
   const base = mapApiPatientToStub(chart.patient);
   const formStatus = (chart.formStatus ?? "").toLowerCase();
   const intakeCompleted =
     base.intakeCompleted || formStatus === "submitted" || Boolean(formResponse);
+  const summaries = chart.clinicalSummaries ?? [];
   return {
-    ...base,
-    intakeCompleted,
-    hasPortrait: Boolean(chart.portraitStorageKey),
-    portraitStorageKey: chart.portraitStorageKey ?? null,
-    formResponses: formResponse ? [formResponse] : [],
-    intakeDocuments: documents,
+    patient: {
+      ...base,
+      intakeCompleted,
+      hasPortrait: Boolean(chart.portraitStorageKey),
+      portraitStorageKey: chart.portraitStorageKey ?? null,
+      formResponses: formResponse ? [formResponse] : [],
+      intakeDocuments: documents,
+      // روی patient هم می‌ماند تا brief بدون state جدا نشان دهد
+      clinicalChartSummaries: summaries,
+      openClinicalVisitId: chart.openClinicalVisitId ?? null,
+    },
+    openClinicalVisitId: chart.openClinicalVisitId ?? null,
+    clinicalSummaries: summaries,
   };
 }
 

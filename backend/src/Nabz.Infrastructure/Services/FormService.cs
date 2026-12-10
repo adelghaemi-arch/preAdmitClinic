@@ -33,6 +33,7 @@ public sealed class FormService(
         {
             form = await forms.GetByIdAsync(id, includeStructure: false, ct)
                 ?? throw new InvalidOperationException("فرم یافت نشد.");
+            EnsurePreAdmit(form);
             form.Title = title;
             form.WarningText = warningText;
             form.TargetAudienceJson = targetAudienceJson ?? "{}";
@@ -47,7 +48,10 @@ public sealed class FormService(
                 Title = title,
                 WarningText = warningText,
                 TargetAudienceJson = targetAudienceJson ?? "{}",
-                Status = FormPublishStatus.Draft
+                Status = FormPublishStatus.Draft,
+                Kind = FormKind.PreAdmit,
+                OwnerScope = FormOwnerScope.Clinic,
+                OwnerUserId = null
             };
             await forms.AddAsync(form, ct);
         }
@@ -59,6 +63,7 @@ public sealed class FormService(
     {
         var form = await forms.GetByIdAsync(formId, includeStructure: false, ct)
             ?? throw new InvalidOperationException("فرم یافت نشد.");
+        EnsurePreAdmit(form);
         form.Status = FormPublishStatus.Published;
         form.UpdatedAt = DateTime.UtcNow;
         await uow.SaveChangesAsync(ct);
@@ -68,6 +73,7 @@ public sealed class FormService(
     {
         var form = await forms.GetByIdAsync(formId, includeStructure: true, ct)
             ?? throw new InvalidOperationException("فرم یافت نشد.");
+        EnsurePreAdmit(form);
         foreach (var (itemId, sort) in orders)
         {
             var item = form.Items.FirstOrDefault(i => i.Id == itemId);
@@ -83,6 +89,7 @@ public sealed class FormService(
     {
         var form = await forms.GetByIdAsync(formId, includeStructure: true, ct)
             ?? throw new InvalidOperationException("فرم یافت نشد.");
+        EnsurePreAdmit(form);
 
         // Guid سمت کلاینت است — یک SaveChanges کافی است؛ save میانی + reload باعث concurrency می‌شود
         var sectionByCode = form.Sections.ToDictionary(s => s.Code, StringComparer.OrdinalIgnoreCase);
@@ -167,25 +174,26 @@ public sealed class FormService(
 
     public async Task<IReadOnlyList<FormSummaryDto>> ListFormsAsync(Guid clinicId, CancellationToken ct = default)
     {
-        var list = await forms.ListByClinicAsync(clinicId, ct);
+        var list = await forms.ListByClinicAsync(clinicId, FormKind.PreAdmit, ct);
         return list.Select(f => new FormSummaryDto(f.Id, f.Code, f.Title, f.Status.ToString(), f.Version)).ToList();
     }
 
     public async Task<FormStructureDto?> GetStructureAsync(Guid formId, CancellationToken ct = default)
     {
         var form = await forms.GetByIdAsync(formId, includeStructure: true, ct);
-        return form is null ? null : MapStructure(form);
+        if (form is null || form.Kind != FormKind.PreAdmit) return null;
+        return MapStructure(form);
     }
 
     public async Task<IReadOnlyList<FormStructureDto>> ListStructuresAsync(Guid clinicId, CancellationToken ct = default)
     {
-        var list = await forms.ListByClinicWithStructureAsync(clinicId, ct);
+        var list = await forms.ListByClinicWithStructureAsync(clinicId, FormKind.PreAdmit, ct);
         return list.Select(MapStructure).ToList();
     }
 
     public async Task<FormPackageDto> ExportPackageAsync(Guid clinicId, CancellationToken ct = default)
     {
-        var list = await forms.ListByClinicWithStructureAsync(clinicId, ct);
+        var list = await forms.ListByClinicWithStructureAsync(clinicId, FormKind.PreAdmit, ct);
         var mapped = list.Select(MapPackageForm).ToList();
         return new FormPackageDto(2, mapped);
     }
@@ -394,6 +402,7 @@ public sealed class FormService(
     {
         var form = await forms.GetByIdAsync(formId, includeStructure: true, ct)
             ?? throw new InvalidOperationException("فرم یافت نشد.");
+        EnsurePreAdmit(form);
         var patient = await patients.GetByIdAsync(patientId, ct)
             ?? throw new InvalidOperationException("بیمار یافت نشد.");
 
@@ -431,6 +440,7 @@ public sealed class FormService(
 
         var form = await forms.GetByIdAsync(formId, includeStructure: true, ct)
             ?? throw new InvalidOperationException("فرم یافت نشد.");
+        EnsurePreAdmit(form);
         if (form.Status != FormPublishStatus.Published && status == FormResponseStatus.Submitted)
             throw new InvalidOperationException("فرم منتشر نشده است.");
 
@@ -522,7 +532,7 @@ public sealed class FormService(
         if (status == FormResponseStatus.Submitted)
         {
             // Intake کامل فقط وقتی همهٔ فرم‌های Published مخاطب Submitted باشند
-            var allForms = await forms.ListByClinicAsync(patient.ClinicId, ct);
+            var allForms = await forms.ListByClinicAsync(patient.ClinicId, FormKind.PreAdmit, ct);
             var pendingOther = false;
             foreach (var f in allForms.Where(x => x.Status == FormPublishStatus.Published))
             {
@@ -805,4 +815,11 @@ public sealed class FormService(
     private static FormResponseDto Map(FormResponse r) => new(
         r.Id, r.PatientId, r.FormId, r.FormCode, r.Status.ToString(), r.SubmittedAt,
         r.Answers.Select(a => new FormAnswerInput(a.ItemCode, a.ValueCode, a.ValueRaw, a.Notes, a.SkippedByRule)).ToList());
+
+    // api/forms فقط پیش‌پذیرش؛ بالینی باید از ClinicalFormService برود
+    private static void EnsurePreAdmit(FormDefinition form)
+    {
+        if (form.Kind != FormKind.PreAdmit)
+            throw new InvalidOperationException("این اندپوینت فقط فرم پیش‌پذیرش را می‌پذیرد.");
+    }
 }

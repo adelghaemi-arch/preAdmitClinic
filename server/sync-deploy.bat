@@ -106,7 +106,7 @@ if exist "%REPO_ROOT%\frontend\news\package.json" (
   call :mirror_dir "%REPO_ROOT%\frontend\news\dist" "%SERVER_ROOT%\news\dist"
   if errorlevel 1 exit /b 1
 ) else if exist "%REPO_ROOT%\frontend\news\index.html" (
-  echo [INFO] static news detected - mirroring frontend\news (no build)
+  echo [INFO] static news detected - mirroring frontend\news ^(no build^)
   REM serve.mjs/check.mjs/README ابزار توسعه‌اند و نباید روی nginx عمومی بروند
   call :mirror_dir "%REPO_ROOT%\frontend\news" "%SERVER_ROOT%\news\dist" "/XF serve.mjs check.mjs README.md"
   if errorlevel 1 exit /b 1

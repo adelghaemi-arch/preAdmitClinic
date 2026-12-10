@@ -10,6 +10,7 @@ using Nabz.Application.Abstractions;
 using Nabz.Application.Interfaces;
 using Nabz.Application.Options;
 using Nabz.Infrastructure.Abuse;
+using Nabz.Infrastructure.Integrations;
 using Nabz.Infrastructure.Pdf;
 using Nabz.Infrastructure.Services;
 using Nabz.Infrastructure.Sms;
@@ -26,6 +27,7 @@ public static class DependencyInjection
         services.Configure<FrontendUrlsOptions>(configuration.GetSection(FrontendUrlsOptions.SectionName));
         services.Configure<ApiAbuseOptions>(configuration.GetSection(ApiAbuseOptions.SectionName));
         services.Configure<PlaywrightPdfOptions>(configuration.GetSection(PlaywrightPdfOptions.SectionName));
+        services.Configure<HisIntegrationOptions>(configuration.GetSection(HisIntegrationOptions.SectionName));
 
         services.AddHttpClient<KavenegarTemplateSmsSender>();
         services.AddSingleton<ToubaSoapSmsSender>();
@@ -36,6 +38,9 @@ public static class DependencyInjection
         services.AddScoped<IApiAbuseGuardService, ApiAbuseGuardService>();
         services.AddScoped<IClinicService, ClinicService>();
         services.AddScoped<IClinicStationService, ClinicStationService>();
+        services.AddScoped<IHisInsuranceSource, ConfigurableHisInsuranceSource>();
+        services.AddScoped<IHisInsuranceService, HisInsuranceService>();
+        services.AddScoped<IHisValueMapResolver, HisValueMapResolver>();
         services.AddScoped<IAuthService, AuthService>();
         services.AddScoped<IContractService, ContractService>();
         services.AddScoped<IIntakePdfService, IntakePdfService>();
@@ -43,9 +48,12 @@ public static class DependencyInjection
         services.AddScoped<IPathwayService, PathwayService>();
         services.AddScoped<IPatientService, PatientService>();
         services.AddScoped<IFormService, FormService>();
+        services.AddScoped<IClinicalFormService, ClinicalFormService>();
         services.AddScoped<IEvidenceService, EvidenceService>();
         services.AddScoped<IPlatformService, PlatformService>();
         services.AddScoped<ISmsCampaignTemplateService, SmsCampaignTemplateService>();
+        services.AddScoped<IReportTemplateService, ReportTemplateService>();
+        services.AddScoped<IReportExecutionService, ReportExecutionService>();
         services.AddScoped<IUserAdminService, UserAdminService>();
         services.AddSingleton<IFileStorage, LocalFileStorage>();
         return services;

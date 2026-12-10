@@ -76,9 +76,9 @@ public sealed class PlatformService(
         await uow.SaveChangesAsync(ct);
     }
 
-    public Task<PlatformUserDto> UpsertUserAsync(Guid? userId, string firstName, string lastName, string mobile, string? nationalId, AppRole primaryRole, Guid? clinicId, Guid? contractId, CancellationToken ct = default)
+    public Task<PlatformUserDto> UpsertUserAsync(Guid? userId, string firstName, string lastName, string mobile, string? nationalId, AppRole primaryRole, Guid? clinicId, Guid? contractId, string? specialtyCode = null, CancellationToken ct = default)
         // مسیر api/platform فقط ادمین کل؛ برای actor واقعی از UsersController استفاده شود
-        => userAdmin.UpsertUserAsync(true, userId, firstName, lastName, mobile, nationalId, primaryRole, clinicId, contractId, "platform-api", ct);
+        => userAdmin.UpsertUserAsync(true, userId, firstName, lastName, mobile, nationalId, primaryRole, clinicId, contractId, "platform-api", specialtyCode, ct);
 
     public Task SetUserActiveAsync(Guid userId, bool isActive, string actor, CancellationToken ct = default)
         => userAdmin.SetUserActiveAsync(true, userId, isActive, actor, ct);

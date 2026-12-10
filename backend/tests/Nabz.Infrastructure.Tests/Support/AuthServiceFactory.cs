@@ -39,6 +39,7 @@ public sealed class AuthServiceFactory
             users,
             persons,
             new FakeFormRepository(Store),
+            new FakeClinicalFormRepository(Store),
             new FakeEvidenceRepository(Store),
             clinics,
             new FakePathwayCatalogRepository(Store),

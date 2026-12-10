@@ -62,7 +62,7 @@ public sealed class PlatformController(
         {
             var dto = await platform.UpsertUserAsync(
                 body.UserId, body.FirstName, body.LastName, body.Mobile, body.NationalId,
-                body.PrimaryRole, body.ClinicId, body.ContractId, ct);
+                body.PrimaryRole, body.ClinicId, body.ContractId, body.SpecialtyCode, ct);
             return Ok(dto);
         }
         catch (InvalidOperationException ex) when (ex.Message.Contains("یافت نشد"))
@@ -195,7 +195,7 @@ public sealed class PlatformController(
         string? SmsSenderId,
         int FraudAutoCaptureSeconds = 7,
         FeatureFlagsDto? FeatureFlags = null);
-    public record UpsertUserBody(Guid? UserId, string FirstName, string LastName, string Mobile, string? NationalId, AppRole PrimaryRole, Guid? ClinicId, Guid? ContractId);
+    public record UpsertUserBody(Guid? UserId, string FirstName, string LastName, string Mobile, string? NationalId, AppRole PrimaryRole, Guid? ClinicId, Guid? ContractId, string? SpecialtyCode = null);
     public record ActiveBody(bool IsActive);
     public record AuditBody(string Action, string Target, string? Detail);
     public record FactoryResetConfirmBody(string? Code);

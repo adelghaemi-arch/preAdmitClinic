@@ -280,6 +280,31 @@ export function CorporateContractsHub({ snapshot, initialTab = "people", onActio
   const [newSupNid, setNewSupNid] = useState("");
   const [newSupPhone, setNewSupPhone] = useState("");
   const [fetchNowOnCreate, setFetchNowOnCreate] = useState(false);
+  /** مسیر A — شناسه دیتابیس بیمه HIS اختیاری هنگام ایجاد */
+  const [newHisInsuranceExternalId, setNewHisInsuranceExternalId] = useState("");
+  const [hisInsuranceOptions, setHisInsuranceOptions] = useState<
+    Array<{ externalId: string; code?: string | null; title: string; isActive?: boolean }>
+  >([]);
+  const [linkHisExternalId, setLinkHisExternalId] = useState("");
+  /** staging بیماران HIS — جدا از رستر تا Apply */
+  const [hisStagingRows, setHisStagingRows] = useState<
+    Array<{
+      id: string;
+      externalId: string;
+      firstName: string;
+      lastName: string;
+      nationalId?: string | null;
+      phoneRaw?: string | null;
+      genderNabz?: string | null;
+      matchStatus: string;
+      isActive: boolean;
+      isApplyReady: boolean;
+      missingFields: string[];
+      appliedAt?: string | null;
+      discrepancyJson?: string | null;
+    }>
+  >([]);
+  const [hisStagingSelected, setHisStagingSelected] = useState<Set<string>>(new Set());
   // ویرایش مشخصات پایه قرارداد انتخاب‌شده (Code قفل؛ API/ناظر مسیر جدا)
   const [editOpen, setEditOpen] = useState(false);
   const [editTitle, setEditTitle] = useState("");
@@ -709,6 +734,7 @@ export function CorporateContractsHub({ snapshot, initialTab = "people", onActio
               supervisorLastName: newSupLastName.trim(),
               supervisorNationalId: newSupNid.trim(),
               supervisorPhone: normalizeMobile(newSupPhone),
+              hisInsuranceExternalId: newHisInsuranceExternalId.trim() || null,
               fetchFromApiNow: fetchNowOnCreate,
             })) as { createdContractId?: number; snapshot?: ClinicSnapshot };
             // بعد از ایجاد: قرارداد جدید در کمبو + تب «مسیر سلامتی» (گام ۱)
@@ -730,12 +756,56 @@ export function CorporateContractsHub({ snapshot, initialTab = "people", onActio
             setNewSupLastName("");
             setNewSupNid("");
             setNewSupPhone("");
+            setNewHisInsuranceExternalId("");
             flash(fetchNowOnCreate ? "قرارداد ساخته شد." : "قرارداد جدید ثبت شد.");
           } catch (err) {
             flash(err instanceof Error ? err.message : "ایجاد قرارداد ناموفق بود.");
           }
         }} className="space-y-3.5">
           <div className="grid gap-3 sm:grid-cols-2"><label className="app-label">نام سازمان<AppInput required value={newOrg} onChange={(e) => setNewOrg(e.target.value)} placeholder="مثلاً: شرکت فولاد مبارکه" className="app-input mt-1 text-xs" /></label><label className="app-label">عنوان قرارداد<AppInput required value={newTitle} onChange={(e) => setNewTitle(e.target.value)} placeholder="پایش سلامت سالانه" className="app-input mt-1 text-xs" /></label></div>
+          <div className="rounded-xl border border-slate-100 bg-slate-50/80 p-3 space-y-2">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <p className="text-[11px] font-semibold text-slate-700">بیمه بیمارستان (اختیاری)</p>
+              <button
+                type="button"
+                disabled={busy}
+                className="secondary-button !py-1 !text-[10px]"
+                onClick={async () => {
+                  try {
+                    const r = (await run({ action: "SYNC_HIS_INSURANCES" })) as {
+                      items?: Array<{
+                        externalId: string;
+                        code?: string | null;
+                        title: string;
+                        isActive?: boolean;
+                      }>;
+                    };
+                    const items = (r.items ?? []).filter((x) => x.isActive !== false);
+                    setHisInsuranceOptions(items);
+                    flash(items.length ? `${items.length} بیمه فعال در کاتالوگ.` : "کاتالوگ بیمه خالی است.");
+                  } catch (err) {
+                    flash(err instanceof Error ? err.message : "همگام بیمه ناموفق بود.");
+                  }
+                }}
+              >
+                <RefreshCw className="h-3 w-3" />همگام فهرست بیمه
+              </button>
+            </div>
+            <select
+              value={newHisInsuranceExternalId}
+              onChange={(e) => setNewHisInsuranceExternalId(e.target.value)}
+              className="app-select w-full text-xs"
+            >
+              <option value="">بدون اتصال — بعداً وصل می‌شود</option>
+              {hisInsuranceOptions.map((x) => (
+                <option key={x.externalId} value={x.externalId}>
+                  {x.title}
+                  {x.code ? ` · ${x.code}` : ""} (#{x.externalId})
+                </option>
+              ))}
+            </select>
+            <p className="text-[10px] leading-4 text-slate-500">بدون اتصال هم قرارداد ساخته می‌شود؛ همگام بیماران بیمارستان تا وصل شدن قفل است.</p>
+          </div>
           <div className="grid gap-3 sm:grid-cols-2"><label className="app-label">آدرس API خارجی<AppInput dir="ltr" value={newEndpoint} onChange={(e) => setNewEndpoint(e.target.value)} className="app-input mt-1 font-mono text-left text-xs" /></label><label className="app-label">کلید API قرارداد<AppInput dir="ltr" value={newApiKey} onChange={(e) => setNewApiKey(e.target.value)} className="app-input mt-1 font-mono text-left text-xs" /></label></div>
           <div className="grid gap-3 sm:grid-cols-2"><label className="app-label">مسیر پایه پیش‌فرض{pathways.length > 0 ? <select value={newDefaultPkg} onChange={(e) => setNewDefaultPkg(e.target.value)} className="app-select mt-1 w-full text-xs">{pathways.map((p) => <option key={p.code} value={p.code}>{p.title}</option>)}</select> : <AppInput value={newDefaultPkg} onChange={(e) => setNewDefaultPkg(e.target.value)} className="app-input mt-1 text-xs" />}</label><label className="app-label">سقف پذیرش روزانه<AppInput type="number" min={1} value={newDailyCap} onChange={(e) => setNewDailyCap(e.target.value)} className="app-input mt-1 text-xs" /></label></div>
           <div className="space-y-2.5 rounded-xl border border-amber-200 bg-amber-50/40 p-3.5">
@@ -1092,8 +1162,210 @@ export function CorporateContractsHub({ snapshot, initialTab = "people", onActio
         )}
 
       {/* Step 1 — people: جدول اعضا + افزودن از نوار ابزار */}
-      {tab === "people" && (
+      {tab === "people" && contract && (
         <div className="space-y-5">
+          <div className="rounded-2xl border border-slate-200 bg-white p-4 space-y-3">
+            <div className="flex flex-wrap items-start justify-between gap-2">
+              <div>
+                <h2 className="text-sm font-bold text-slate-800">اتصال بیمه بیمارستان</h2>
+                <p className="mt-0.5 text-[11px] text-slate-500">
+                  {contract.hisInsuranceExternalId
+                    ? `وصل به «${contract.hisInsuranceTitle ?? contract.hisInsuranceExternalId}» (#${contract.hisInsuranceExternalId}${contract.hisInsuranceCode ? ` · ${contract.hisInsuranceCode}` : ""})`
+                    : "هنوز وصل نیست — همگام بیماران بیمارستان قفل است."}
+                </p>
+              </div>
+              <button
+                type="button"
+                disabled={busy}
+                className="secondary-button !text-[11px]"
+                onClick={async () => {
+                  try {
+                    const r = (await run({ action: "SYNC_HIS_INSURANCES" })) as {
+                      items?: Array<{
+                        externalId: string;
+                        code?: string | null;
+                        title: string;
+                        isActive?: boolean;
+                      }>;
+                    };
+                    const items = (r.items ?? []).filter((x) => x.isActive !== false);
+                    setHisInsuranceOptions(items);
+                    setLinkHisExternalId(contract.hisInsuranceExternalId ?? "");
+                    flash(items.length ? "کاتالوگ بیمه به‌روز شد." : "کاتالوگ خالی است.");
+                  } catch (err) {
+                    flash(err instanceof Error ? err.message : "همگام بیمه ناموفق بود.");
+                  }
+                }}
+              >
+                <RefreshCw className="h-3.5 w-3.5" />همگام کاتالوگ
+              </button>
+            </div>
+            <div className="flex flex-wrap items-end gap-2">
+              <label className="app-label min-w-[12rem] flex-1">بیمه از فهرست بیمارستان
+                <select
+                  value={linkHisExternalId || contract.hisInsuranceExternalId || ""}
+                  onChange={(e) => setLinkHisExternalId(e.target.value)}
+                  className="app-select mt-1 w-full text-xs"
+                >
+                  <option value="">— انتخاب / قطع پیوند —</option>
+                  {hisInsuranceOptions.map((x) => (
+                    <option key={x.externalId} value={x.externalId}>
+                      {x.title}
+                      {x.code ? ` · ${x.code}` : ""} (#{x.externalId})
+                    </option>
+                  ))}
+                  {contract.hisInsuranceExternalId &&
+                    !hisInsuranceOptions.some((x) => x.externalId === contract.hisInsuranceExternalId) && (
+                      <option value={contract.hisInsuranceExternalId}>
+                        {contract.hisInsuranceTitle ?? contract.hisInsuranceExternalId} (#{contract.hisInsuranceExternalId})
+                      </option>
+                    )}
+                </select>
+              </label>
+              <button
+                type="button"
+                disabled={busy || !contract.serverId}
+                className="primary-button !text-[11px]"
+                onClick={async () => {
+                  try {
+                    await run({
+                      action: "LINK_CONTRACT_HIS_INSURANCE",
+                      contractId: contract.id,
+                      contractServerId: contract.serverId,
+                      hisInsuranceExternalId: linkHisExternalId.trim() || null,
+                    });
+                    flash(linkHisExternalId.trim() ? "پیوند بیمه ذخیره شد." : "پیوند بیمه قطع شد.");
+                  } catch (err) {
+                    flash(err instanceof Error ? err.message : "ذخیره پیوند ناموفق بود.");
+                  }
+                }}
+              >
+                <Link2 className="h-3.5 w-3.5" />ذخیره پیوند
+              </button>
+              <button
+                type="button"
+                disabled={busy || !contract.serverId || !contract.hisInsuranceExternalId}
+                title={!contract.hisInsuranceExternalId ? "اول به بیمه بیمارستان وصل کنید" : undefined}
+                className="secondary-button !text-[11px] disabled:opacity-50"
+                onClick={async () => {
+                  try {
+                    const r = (await run({
+                      action: "SYNC_CONTRACT_MEMBERS_FROM_HIS_INSURANCE",
+                      contractId: contract.id,
+                      contractServerId: contract.serverId,
+                    })) as { result?: { rows?: typeof hisStagingRows } };
+                    const rows = r.result?.rows ?? [];
+                    setHisStagingRows(rows);
+                    setHisStagingSelected(new Set());
+                  } catch (err) {
+                    flash(err instanceof Error ? err.message : "همگام بیماران ناموفق بود.");
+                  }
+                }}
+              >
+                <RefreshCw className="h-3.5 w-3.5" />همگام به Staging
+              </button>
+              <button
+                type="button"
+                disabled={busy || !contract.serverId || !contract.hisInsuranceExternalId}
+                className="secondary-button !text-[11px] disabled:opacity-50"
+                onClick={async () => {
+                  try {
+                    const r = (await run({
+                      action: "LIST_HIS_PATIENTS",
+                      contractServerId: contract.serverId,
+                    })) as { items?: typeof hisStagingRows };
+                    setHisStagingRows(r.items ?? []);
+                    setHisStagingSelected(new Set());
+                  } catch (err) {
+                    flash(err instanceof Error ? err.message : "بارگذاری staging ناموفق بود.");
+                  }
+                }}
+              >
+                نمایش Staging
+              </button>
+            </div>
+            {hisStagingRows.length > 0 && (
+              <div className="mt-2 space-y-2 rounded-xl border border-slate-100 bg-slate-50/80 p-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <p className="text-[11px] font-semibold text-slate-700">
+                    بیماران HIS (Staging) — {toFaDigits(hisStagingRows.length)} ردیف؛ فقط ردیف‌های کامل قابل اعمال‌اند
+                  </p>
+                  <button
+                    type="button"
+                    disabled={busy || hisStagingSelected.size === 0}
+                    className="primary-button !text-[11px] disabled:opacity-50"
+                    onClick={async () => {
+                      try {
+                        await run({
+                          action: "APPLY_HIS_PATIENTS",
+                          contractId: contract.id,
+                          contractServerId: contract.serverId,
+                          stagingIds: [...hisStagingSelected],
+                        });
+                        const r = (await run({
+                          action: "LIST_HIS_PATIENTS",
+                          contractServerId: contract.serverId,
+                        })) as { items?: typeof hisStagingRows };
+                        setHisStagingRows(r.items ?? []);
+                        setHisStagingSelected(new Set());
+                        // رفرش لیست اعضا از API بعد از Apply
+                        if (contract.serverId) {
+                          const rows = await fetchContractMembersAll(contract.serverId);
+                          setMembersOverride(rows);
+                        }
+                      } catch (err) {
+                        flash(err instanceof Error ? err.message : "اعمال به رستر ناموفق بود.");
+                      }
+                    }}
+                  >
+                    اعمال انتخاب‌شده به رستر
+                  </button>
+                </div>
+                <div className="max-h-56 overflow-auto rounded-lg border border-slate-200 bg-white">
+                  <table className="w-full text-[11px]">
+                    <thead className="sticky top-0 bg-slate-100 text-slate-600">
+                      <tr>
+                        <th className="px-2 py-1.5 text-right font-medium">انتخاب</th>
+                        <th className="px-2 py-1.5 text-right font-medium">نام</th>
+                        <th className="px-2 py-1.5 text-right font-medium">کدملی</th>
+                        <th className="px-2 py-1.5 text-right font-medium">تطبیق</th>
+                        <th className="px-2 py-1.5 text-right font-medium">آماده</th>
+                        <th className="px-2 py-1.5 text-right font-medium">کمبود</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {hisStagingRows.map((row) => (
+                        <tr key={row.id} className="border-t border-slate-100">
+                          <td className="px-2 py-1">
+                            <input
+                              type="checkbox"
+                              disabled={!row.isApplyReady}
+                              checked={hisStagingSelected.has(row.id)}
+                              onChange={(e) => {
+                                setHisStagingSelected((prev) => {
+                                  const next = new Set(prev);
+                                  if (e.target.checked) next.add(row.id);
+                                  else next.delete(row.id);
+                                  return next;
+                                });
+                              }}
+                            />
+                          </td>
+                          <td className="px-2 py-1">{row.firstName} {row.lastName}</td>
+                          <td className="px-2 py-1 font-mono">{row.nationalId ?? "—"}</td>
+                          <td className="px-2 py-1">{row.matchStatus}</td>
+                          <td className="px-2 py-1">{row.isApplyReady ? "بله" : "خیر"}</td>
+                          <td className="px-2 py-1 text-amber-800">
+                            {row.missingFields?.length ? row.missingFields.join("، ") : row.appliedAt ? "اعمال‌شده" : "—"}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            )}
+          </div>
           <div className="rounded-b-2xl border border-t-0 border-slate-200 bg-white p-4">
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div>
@@ -1158,10 +1430,6 @@ export function CorporateContractsHub({ snapshot, initialTab = "people", onActio
                     flash("موبایل را به‌صورت ۰۹… یا +۹۸ وارد کنید (۱۱ رقم استاندارد).");
                     return;
                   }
-                  if (!mBirthDate) {
-                    flash("تاریخ تولد الزامی است.");
-                    return;
-                  }
                   if (!contract.serverId) {
                     flash("شناسه سرور قرارداد موجود نیست.");
                     return;
@@ -1177,7 +1445,7 @@ export function CorporateContractsHub({ snapshot, initialTab = "people", onActio
                         lastName: mLastName.trim(),
                         nationalId: nid,
                         phone,
-                        birthDate: mBirthDate,
+                        birthDate: mBirthDate || null,
                         gender: mGender,
                         maritalStatus: mMarital || null,
                         department: mDept || null,
@@ -1209,14 +1477,13 @@ export function CorporateContractsHub({ snapshot, initialTab = "people", onActio
                   <IranDigitField kind="nationalId" required placeholder="کد ملی ۱۰ رقمی *" value={mNid} onValueChange={setMNid} className="app-input text-left font-mono text-xs" />
                   <IranDigitField kind="mobile" required placeholder="موبایل 09… *" value={mPhone} onValueChange={setMPhone} className="app-input text-left font-mono text-xs" />
                   <label className="app-label text-[10px] sm:col-span-2">
-                    تاریخ تولد *
+                    تاریخ تولد (اختیاری)
                     <PersianDateField
                       className="mt-1"
                       value={mBirthDate}
                       onChange={setMBirthDate}
                       minDate={birthBounds.minDate}
                       maxDate={birthBounds.maxDate}
-                      required
                       aria-label="تاریخ تولد"
                     />
                   </label>
@@ -2757,10 +3024,6 @@ export function CorporateContractsHub({ snapshot, initialTab = "people", onActio
                 flash("موبایل نامعتبر است.");
                 return;
               }
-              if (!eBirthDate) {
-                flash("تاریخ تولد الزامی است.");
-                return;
-              }
               await run({
                 action: "UPDATE_CONTRACT_MEMBER",
                 contractId: contract.id,
@@ -2769,7 +3032,7 @@ export function CorporateContractsHub({ snapshot, initialTab = "people", onActio
                 lastName: eLastName.trim(),
                 nationalId: nid,
                 phone,
-                birthDate: eBirthDate,
+                birthDate: eBirthDate || null,
                 gender: eGender,
                 maritalStatus: eMarital || null,
                 department: eDept || null,

@@ -127,6 +127,83 @@ public sealed class ContractsController(IContractService contracts, IPatientServ
         return Ok(new { ok = true });
     }
 
+    // UC-ADM-34 — اتصال بعدی / قطع پیوند بیمه HIS
+    [Authorize(Roles = "Admin,Platform")]
+    [HttpPut("{id:guid}/his-insurance")]
+    public async Task<IActionResult> LinkHisInsurance(Guid id, [FromBody] HisInsuranceLinkBody body, CancellationToken ct)
+    {
+        try
+        {
+            return Ok(await contracts.LinkHisInsuranceAsync(id, body.HisInsuranceExternalId, ct));
+        }
+        catch (InvalidOperationException ex)
+        {
+            return BadRequest(new { error = ex.Message });
+        }
+    }
+
+    // UC-ADM-33 — همگام بیماران همان بیمه فقط به staging؛ بدون پیوند → ۴۰۰
+    [Authorize(Roles = "Admin,Platform")]
+    [HttpPost("{id:guid}/members/sync-from-his-insurance")]
+    public async Task<IActionResult> SyncMembersFromHisInsurance(Guid id, CancellationToken ct)
+    {
+        try
+        {
+            var result = await contracts.SyncMembersFromHisInsuranceAsync(id, ct);
+            return Ok(new
+            {
+                ok = true,
+                upserted = result.Upserted,
+                matched = result.Matched,
+                unmatched = result.Unmatched,
+                inactive = result.Inactive,
+                skipped = result.Skipped,
+                rows = result.Rows
+            });
+        }
+        catch (InvalidOperationException ex)
+        {
+            return BadRequest(new { error = ex.Message });
+        }
+    }
+
+    // فهرست staging بیماران بیمهٔ پیوندخورده
+    [Authorize(Roles = "Admin,Platform")]
+    [HttpGet("{id:guid}/his-patients")]
+    public async Task<IActionResult> ListHisPatients(Guid id, CancellationToken ct)
+    {
+        try
+        {
+            return Ok(await contracts.ListHisPatientsAsync(id, ct));
+        }
+        catch (InvalidOperationException ex)
+        {
+            return BadRequest(new { error = ex.Message });
+        }
+    }
+
+    // UC-ADM-35 — اعمال ردیف‌های staging کامل به رستر
+    [Authorize(Roles = "Admin,Platform")]
+    [HttpPost("{id:guid}/his-patients/apply")]
+    public async Task<IActionResult> ApplyHisPatients(Guid id, [FromBody] HisPatientsApplyBody body, CancellationToken ct)
+    {
+        try
+        {
+            var result = await contracts.ApplyHisPatientsAsync(id, body.StagingIds ?? [], ct);
+            return Ok(new
+            {
+                ok = true,
+                applied = result.Applied,
+                rejected = result.Rejected,
+                results = result.Results
+            });
+        }
+        catch (InvalidOperationException ex)
+        {
+            return BadRequest(new { error = ex.Message });
+        }
+    }
+
     [Authorize(Roles = "Admin,Supervisor,Platform")]
     [HttpPost("{id:guid}/sms")]
     public async Task<IActionResult> Sms(Guid id, [FromBody] SmsBody body, CancellationToken ct)
@@ -351,6 +428,8 @@ public sealed class ContractsController(IContractService contracts, IPatientServ
 
     public record SmsBody(Guid TemplateId, string? CampaignTitle, List<Guid>? MemberIds);
     public record ApiBody(string? ApiEndpoint, string? ApiKey);
+    public record HisInsuranceLinkBody(string? HisInsuranceExternalId);
+    public record HisPatientsApplyBody(List<Guid>? StagingIds);
     public record PathwayOverrideBody(string PathwayCode, string PathwayTitle);
     public record PathwayRuleBody(string Title, string Gender, int? MinAge, int? MaxAge, string JobCategory, string PathwayCode, int Priority, Guid? LibraryPathwayId = null);
     public record AttachPathwayLibraryBody(List<Guid>? LibraryPathwayIds);

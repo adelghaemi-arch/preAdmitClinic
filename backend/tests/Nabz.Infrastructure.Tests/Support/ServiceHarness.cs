@@ -9,6 +9,7 @@ using Microsoft.Extensions.Options;
 using Nabz.Application.Options;
 using Nabz.Domain.Entities;
 using Nabz.Domain.Enums;
+using Nabz.Infrastructure.Integrations;
 using Nabz.Infrastructure.Services;
 using Nabz.Infrastructure.Tests.Fakes;
 
@@ -28,14 +29,20 @@ public sealed class ServiceHarness
     public FakeAuthRepository Auth { get; }
     public FakeClinicRepository Clinics { get; }
     public FakeClinicStationRepository ClinicStations { get; }
+    public FakeHisInsuranceRepository HisInsurances { get; }
+    public FakeHisExternalValueMapRepository HisValueMaps { get; }
+    public FakeHisPatientStagingRepository HisPatients { get; }
     public FakeContractRepository Contracts { get; }
+    public FakeHisInsuranceSource HisSource { get; } = new();
     public FakePathwayCatalogRepository PathwayCatalog { get; }
     public FakePatientRepository Patients { get; }
     public FakePatientProfileRevisionRepository ProfileRevisions { get; }
     public FakeFormRepository Forms { get; }
+    public FakeClinicalFormRepository ClinicalForms { get; }
     public FakeEvidenceRepository Evidence { get; }
     public FakePlatformRepository Platform { get; }
     public FakeSmsCampaignTemplateRepository SmsTemplates { get; }
+    public FakeReportTemplateRepository ReportTemplates { get; }
 
     public ServiceHarness()
     {
@@ -45,14 +52,19 @@ public sealed class ServiceHarness
         Auth = new FakeAuthRepository(Store);
         Clinics = new FakeClinicRepository(Store);
         ClinicStations = new FakeClinicStationRepository(Store);
+        HisInsurances = new FakeHisInsuranceRepository(Store);
+        HisValueMaps = new FakeHisExternalValueMapRepository(Store);
+        HisPatients = new FakeHisPatientStagingRepository(Store);
         Contracts = new FakeContractRepository(Store);
         PathwayCatalog = new FakePathwayCatalogRepository(Store);
         Patients = new FakePatientRepository(Store);
         ProfileRevisions = new FakePatientProfileRevisionRepository(Store);
         Forms = new FakeFormRepository(Store);
+        ClinicalForms = new FakeClinicalFormRepository(Store);
         Evidence = new FakeEvidenceRepository(Store);
         Platform = new FakePlatformRepository(Store);
         SmsTemplates = new FakeSmsCampaignTemplateRepository(Store);
+        ReportTemplates = new FakeReportTemplateRepository(Store);
         DatabaseReset = new FakeDatabaseFactoryReset(Store);
         Seeder = new FakeAppDataSeeder(Store);
         SeedDefaultSmsTemplate();
@@ -119,10 +131,12 @@ public sealed class ServiceHarness
 
     public FormService CreateFormService() => new(Forms, Patients, ProfileRevisions, Users, Contracts, UnitOfWork);
 
+    public ClinicalFormService CreateClinicalFormService() => new(ClinicalForms, Forms, Patients, Users, UnitOfWork);
+
     public EvidenceService CreateEvidenceService() => new(Evidence, Patients, ProfileRevisions, Platform, Files, UnitOfWork);
 
     public PatientService CreatePatientService() =>
-        new(Patients, ProfileRevisions, Contracts, Users, Persons, Forms, Evidence, Clinics, PathwayCatalog, UnitOfWork);
+        new(Patients, ProfileRevisions, Contracts, Users, Persons, Forms, ClinicalForms, Evidence, Clinics, PathwayCatalog, UnitOfWork);
 
     public ContractService CreateContractService(string fixedOtp = "12345")
     {
@@ -130,9 +144,13 @@ public sealed class ServiceHarness
         var kavenegarOptions = Options.Create(new KavenegarOptions { InviteTemplate = "invite" });
         var frontendUrls = Options.Create(new FrontendUrlsOptions { My = "https://my.example.test" });
         return new ContractService(
-            Contracts, PathwayCatalog, Patients, Users, Persons, Clinics, Forms, SmsTemplates, Files, UnitOfWork, Sms,
+            Contracts, PathwayCatalog, Patients, Users, Persons, Clinics, Forms, SmsTemplates,
+            HisInsurances, new HisValueMapResolver(HisValueMaps), HisPatients, HisSource, Files, UnitOfWork, Sms,
             authOptions, kavenegarOptions, frontendUrls, NullLogger<ContractService>.Instance);
     }
+
+    public HisInsuranceService CreateHisInsuranceService()
+        => new(HisInsurances, HisSource, UnitOfWork);
 
     public (IntakePdfService Service, FakeBrowserPdfRenderer Renderer) CreateIntakePdfService(string fixedOtp = "12345")
     {
@@ -164,6 +182,12 @@ public sealed class ServiceHarness
         => new(PathwayCatalog, Contracts, UnitOfWork);
 
     public UserAdminService CreateUserAdminService() => new(Users, Persons, Patients, Contracts, Clinics, Platform, UnitOfWork);
+
+    public ReportTemplateService CreateReportTemplateService()
+        => new(ReportTemplates, Platform, UnitOfWork);
+
+    public ReportExecutionService CreateReportExecutionService()
+        => new(ReportTemplates, Patients, Forms, ClinicalForms, Evidence, Platform, UnitOfWork);
 
     public PlatformService CreatePlatformService(string fixedOtp = "12345") =>
         new(

@@ -53,6 +53,7 @@ public sealed class UsersController(IUserAdminService userAdmin) : ControllerBas
                 body.ClinicId,
                 body.ContractId,
                 ActorName(),
+                body.SpecialtyCode,
                 ct);
             return Ok(dto);
         }
@@ -93,6 +94,6 @@ public sealed class UsersController(IUserAdminService userAdmin) : ControllerBas
     private bool IsPlatformAdmin() => User.IsInRole(nameof(AppRole.Platform));
     private string ActorName() => User.GetUserId().ToString();
 
-    public record UpsertUserBody(Guid? UserId, string FirstName, string LastName, string Mobile, string? NationalId, AppRole PrimaryRole, Guid? ClinicId, Guid? ContractId);
+    public record UpsertUserBody(Guid? UserId, string FirstName, string LastName, string Mobile, string? NationalId, AppRole PrimaryRole, Guid? ClinicId, Guid? ContractId, string? SpecialtyCode = null);
     public record ActiveBody(bool IsActive);
 }

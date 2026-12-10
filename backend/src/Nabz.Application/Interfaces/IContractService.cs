@@ -18,7 +18,10 @@ public record ContractDto(
     string? SupervisorPhone, string? SupervisorName, int MemberCount,
     string? DefaultPathwayCode,
     IReadOnlyList<ContractPathwayRuleDto> PathwayRules,
-    string? PartnerLogoStorageKey = null);
+    string? PartnerLogoStorageKey = null,
+    string? HisInsuranceExternalId = null,
+    string? HisInsuranceCode = null,
+    string? HisInsuranceTitle = null);
 
 public record ContractPartnerLogoUploadResult(string PartnerLogoStorageKey, string FileName, string ContentType, long SizeBytes);
 
@@ -44,12 +47,18 @@ public record ContractMemberDto(
 public record PathwayRuleInput(
     string Title, string Gender, int? MinAge, int? MaxAge, string JobCategory, string PathwayCode, int Priority, Guid? LibraryPathwayId);
 
-public record CreateContractRequest(string Title, string OrganizationName, string? Code, string? DefaultPathwayCode = null);
+public record CreateContractRequest(
+    string Title, string OrganizationName, string? Code, string? DefaultPathwayCode = null,
+    /// <summary>مسیر A — پیوند اختیاری با شناسهٔ دیتابیس بیمه HIS.</summary>
+    string? HisInsuranceExternalId = null);
 /// <summary>ویرایش مشخصات پایه؛ Code پس از ایجاد قفل است.</summary>
-public record UpdateContractRequest(string Title, string OrganizationName, string? DefaultPathwayCode = null);
+public record UpdateContractRequest(
+    string Title, string OrganizationName, string? DefaultPathwayCode = null,
+    /// <summary>اگر null نباشد پیوند را ست/عوض می‌کند؛ رشته خالی = قطع پیوند.</summary>
+    string? HisInsuranceExternalId = null);
 public record UpdateSupervisorRequest(string FirstName, string LastName, string Phone, string? Title, string? NationalId, bool CanSendReminders);
 public record ImportMemberRequest(
-    string FirstName, string LastName, string NationalId, string Phone, DateOnly BirthDate,
+    string FirstName, string LastName, string NationalId, string Phone, DateOnly? BirthDate,
     string Gender, string? MaritalStatus, string? Department, string? JobCategory, string? PersonnelCode,
     /// <summary>نام پدر — اختیاری.</summary>
     string? FatherName = null,
@@ -118,7 +127,66 @@ public interface IContractService
     /// <summary>UC-ADM-22 — آپلود لوگوی سازمان/بانک طرف‌قرارداد.</summary>
     Task<ContractPartnerLogoUploadResult> UploadPartnerLogoAsync(
         Guid contractId, Stream content, string fileName, string contentType, CancellationToken ct = default);
+    /// <summary>UC-ADM-34 — اتصال بعدی با ExternalId بیمه HIS؛ null یا خالی = قطع پیوند.</summary>
+    Task<ContractDto> LinkHisInsuranceAsync(Guid contractId, string? hisInsuranceExternalId, CancellationToken ct = default);
+    /// <summary>UC-ADM-33 — همگام بیماران HIS فقط به staging؛ بدون پیوند خطا.</summary>
+    Task<HisPatientSyncResult> SyncMembersFromHisInsuranceAsync(Guid contractId, CancellationToken ct = default);
+    /// <summary>فهرست staging بیماران بیمهٔ پیوندخوردهٔ قرارداد.</summary>
+    Task<IReadOnlyList<HisPatientStagingDto>> ListHisPatientsAsync(Guid contractId, CancellationToken ct = default);
+    /// <summary>UC-ADM-35 — اعمال ردیف‌های staging کامل به رستر قرارداد.</summary>
+    Task<HisPatientApplyResult> ApplyHisPatientsAsync(
+        Guid contractId, IReadOnlyList<Guid> stagingIds, CancellationToken ct = default);
 }
+
+public record HisPatientStagingDto(
+    Guid Id,
+    string ExternalId,
+    string FirstName,
+    string LastName,
+    string? NationalId,
+    string? PhoneRaw,
+    string? GenderRaw,
+    string? GenderNabz,
+    DateOnly? BirthDate,
+    string? FatherName,
+    string? MaritalStatus,
+    string? MaritalStatusNabz,
+    string? Department,
+    string? DepartmentNabz,
+    string? JobCategory,
+    string? JobCategoryNabz,
+    string? PersonnelCode,
+    bool IsActive,
+    string MatchStatus,
+    Guid? MatchedPersonId,
+    Guid? MatchedContractMemberId,
+    string? DiscrepancyJson,
+    DateTime? LastSyncedAt,
+    DateTime? AppliedAt,
+    /// <summary>آیا با دادهٔ staging∪Person می‌توان Apply کرد</summary>
+    bool IsApplyReady,
+    /// <summary>فیلدهای ناقص برای Apply / فعالیت</summary>
+    IReadOnlyList<string> MissingFields);
+
+public record HisPatientSyncResult(
+    int Upserted,
+    int Matched,
+    int Unmatched,
+    int Inactive,
+    int Skipped,
+    IReadOnlyList<HisPatientStagingDto> Rows);
+
+public record HisPatientApplyRowResult(
+    Guid StagingId,
+    string NationalId,
+    string Status,
+    string? Reason,
+    Guid? MemberId);
+
+public record HisPatientApplyResult(
+    int Applied,
+    int Rejected,
+    IReadOnlyList<HisPatientApplyRowResult> Results);
 
 public record ContractFunnelStatsDto(
     Guid ContractId, int MemberCount,

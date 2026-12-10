@@ -15,6 +15,7 @@ export type AppPage =
   | "queues"
   | "alerts"
   | "clinical"
+  | "clinical-forms"
   | "clinical-notes"
   | "clinical-complete"
   | "diagnostics"
@@ -35,6 +36,7 @@ export type AppPage =
   | "clinic-settings"
   | "supervisor-roster"
   | "reports"
+  | "report-templates"
   | "pathways"
   | "rooms"
   | "team"
@@ -56,6 +58,7 @@ export const PAGE_TITLES: Record<AppPage, string> = {
   queues: "مدیریت صف‌ها",
   alerts: "اعلان‌ها و فراخوان‌ها",
   clinical: "پرسشنامه و خلاصه ویزیت",
+  "clinical-forms": "فرم‌های بالینی",
   "clinical-notes": "معاینه، تشخیص و نسخه",
   "clinical-complete": "اتمام ویزیت و هدایت سلامتجو",
   diagnostics: "خدمات تشخیصی",
@@ -76,6 +79,7 @@ export const PAGE_TITLES: Record<AppPage, string> = {
   "clinic-settings": "تنظیمات بیمارستان",
   "supervisor-roster": "پیگیری کارمندان قرارداد",
   reports: "گزارش‌های عملکرد",
+  "report-templates": "قالب‌های گزارش EMR",
   pathways: "مسیرهای درمانی",
   rooms: "ایستگاه‌ها و اتاق‌ها",
   team: "کادر درمان و دسترسی‌ها",
@@ -157,7 +161,7 @@ export const ROLES: { id: WorkspaceRole; label: string; description: string; pag
   { id: "owner", label: "سلامتجو", description: "داشبورد شخصی، پرسشنامه پیش‌پذیرش، مسیر درمان و گزارش من", page: "dashboard" },
   { id: "patient", label: "همراه سلامتجو", description: "پیگیری پرونده‌های دیگران فقط در محدوده اجازه سلامتجو", page: "dashboard" },
   { id: "reception", label: "پذیرش و هماهنگی", description: "پذیرش، صف‌ها و جریان زنده سلامتجویان", page: "dashboard" },
-  { id: "specialist", label: "پزشک متخصص", description: "لیست انتظار، معاینه، تشخیص و نسخه", page: "dashboard" },
+  { id: "specialist", label: "پزشک متخصص", description: "فهرست بیماران، فرم بالینی و گزارش قالبی", page: "dashboard" },
   { id: "paraclinic", label: "کارشناس پاراکلینیک", description: "صف بخش تشخیصی و نتایج آزمایش", page: "dashboard" },
   { id: "admin", label: "ادمین و راهبر کلینیک", description: "قراردادهای سازمانی، قیف ثبت‌نام، نوبت‌دهی سقفی و تنظیمات", page: "contracts" },
   { id: "platform", label: "ادمین کل", description: "نظارت سیستمی، کاربران، ضدتقلب، سلامت فنی و تنظیمات پایه", page: "platform-dashboard" },
@@ -265,18 +269,20 @@ export const ROLE_NAV: Record<WorkspaceRole, RoleNav> = {
   specialist: {
     home: "dashboard",
     groups: [
-      { title: "مطب من", pages: ["dashboard", "clinical", "clinical-notes", "clinical-complete"] },
+      { title: "مطب من", pages: ["dashboard", "clinical-forms"] },
       { title: "سلامتجویان", pages: ["records"] },
     ],
-    mobile: ["dashboard", "clinical", "clinical-notes", "clinical-complete", "records"],
+    mobile: ["dashboard", "clinical-forms", "records"],
     labels: {
-      dashboard: "لیست انتظار مطب",
-      clinical: "شرح حال و خلاصه",
-      "clinical-notes": "معاینه و نسخه",
-      "clinical-complete": "اتمام ویزیت",
+      dashboard: "فهرست بیماران",
+      "clinical-forms": "فرم‌های بالینی و ویزیت",
       records: "پرونده سلامتجو",
     },
-    short: { dashboard: "انتظار", clinical: "شرح حال", "clinical-notes": "نسخه", "clinical-complete": "اتمام", records: "پرونده" },
+    short: {
+      dashboard: "فهرست",
+      "clinical-forms": "ویزیت",
+      records: "پرونده",
+    },
   },
   paraclinic: {
     home: "dashboard",
@@ -309,9 +315,21 @@ export const ROLE_NAV: Record<WorkspaceRole, RoleNav> = {
     home: "dashboard",
     groups: [
       { title: "نمای کلی", pages: ["dashboard", "contracts", "patients", "records"] },
-      { title: "پیکربندی کلینیک", pages: ["clinic-settings", "rooms", "rule-library", "clinic-users", "forms"] },
+      {
+        title: "پیکربندی کلینیک",
+        pages: ["clinic-settings", "rooms", "rule-library", "clinic-users", "forms", "report-templates"],
+      },
     ],
-    mobile: ["dashboard", "contracts", "clinic-settings", "rooms", "rule-library", "clinic-users", "forms"],
+    mobile: [
+      "dashboard",
+      "contracts",
+      "clinic-settings",
+      "rooms",
+      "rule-library",
+      "clinic-users",
+      "forms",
+      "report-templates",
+    ],
     labels: {
       dashboard: "داشبورد کلینیک",
       contracts: "قرارداد",
@@ -324,6 +342,7 @@ export const ROLE_NAV: Record<WorkspaceRole, RoleNav> = {
       records: "پرونده سلامتجو",
       "clinic-users": "مدیریت کاربران",
       forms: "فرم‌های پیش‌پذیرش",
+      "report-templates": "قالب‌های گزارش EMR",
     },
     short: {
       dashboard: "داشبورد",
@@ -334,6 +353,7 @@ export const ROLE_NAV: Record<WorkspaceRole, RoleNav> = {
       rooms: "ایستگاه‌ها",
       "rule-library": "مسیرها",
       "clinic-users": "کاربران",
+      "report-templates": "گزارش EMR",
     },
   },
   platform: {
