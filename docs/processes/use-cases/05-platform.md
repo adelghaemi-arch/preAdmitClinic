@@ -23,8 +23,21 @@
 | UC-PLT-15 | ورود ادمین کل (OTP / FixedOtp+1) | `requestOtp` / `verifyOtp` روی `09133752696` |
 | UC-PLT-16 | قالب‌های پیامک گروهی | `GET/PUT /api/platform/sms-templates` · `GET /api/sms-templates` |
 | UC-PLT-17 | گارد ضدسوءاستفاده API | `ApiAbuse` middleware · `GET/POST /api/platform/api-abuse*` · تعلیق + SMS |
+| UC-PLT-18 | ترجیحات نمایش UI (مقیاس فونت) | `GET /api/auth/me` · `PUT /api/auth/me/ui-prefs` |
 
 ---
+
+### UC-PLT-18 — ترجیحات نمایش UI (مقیاس فونت)
+
+- **بازیگر اصلی:** هر کاربر احرازشده (پزشک، ادمین، …)
+- **بازیگر ثانویه:** سیستم
+- **هدف:** بزرگ/کوچک کردن متن UI (به‌ویژه تبلت) از هدر؛ ماندگاری در پروفایل همان کاربر
+- **پیش‌شرط:** نشست معتبر (غیر pending)
+- **پس‌شرط موفقیت:** `User.UiPrefsJson.fontScale` در بازهٔ ۰٫۹…۲٫۰ (گام ۰٫۰۵)؛ `--nabz-ui-scale` روی `main` (هدر ثابت می‌ماند)
+- **اکشن فنی:** `PUT /api/auth/me/ui-prefs` با `{ fontScale }`؛ خواندن از `GET /api/auth/me`
+- **سناریوی اصلی:** کاربر آیکن اندازه متن در هدر را می‌زند → پاپ‌آپ با اسلایدر/الف± → درگ یا کلیک بدون پرش کنترل → debounce ذخیره در پروفایل
+- **Na:** نشست pending → Conflict
+- **Nx:** مقدار خارج از بازه → clamp به ۹۰٪ یا ۲۰۰٪
 
 ### UC-PLT-17 — گارد ضدسوءاستفاده API (تکرار بی‌خودی)
 

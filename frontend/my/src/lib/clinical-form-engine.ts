@@ -1,10 +1,10 @@
 /*
  File: frontend/my/src/lib/clinical-form-engine.ts
- Description: منطق خالص فرم بالینی — صف تخصص‌نرم، ادغام prefill، پنل هم‌تیم
+ Description: منطق خالص فرم بالینی — صف تخصص‌نرم، ادغام prefill، قفل هویت پرونده، پنل هم‌تیم
  Parent Dependencies: types/clinic
  */
 
-import type { FormAnswer, FormAnswerValue } from "@/types/clinic";
+import type { FormAnswer, FormAnswerValue, FormItemDefinition, PatientFullDto } from "@/types/clinic";
 
 export interface ClinicalQueueRow {
   formId: string;
@@ -62,7 +62,8 @@ export function mergePrefillAnswers(
     if (!code || seen.has(code)) continue;
     seen.add(code);
     const own = ownByCode.get(code);
-    if (own && hasAnswerValue(own)) {
+    // ردیف پاسخ خود پزشک (حتی خالی عمدی) بر prefill مفهومی غلبه می‌کند
+    if (own) {
       out.push(own);
       continue;
     }
@@ -80,7 +81,8 @@ export function mergePrefillAnswers(
 
   for (const own of ownAnswers ?? []) {
     if (seen.has(own.itemCode)) continue;
-    if (hasAnswerValue(own)) out.push(own);
+    // خالی عمدی هم نگه داشته شود تا بعد از پاک‌سازی دوباره از prefill پر نشود
+    out.push(own);
   }
   return out;
 }
@@ -88,4 +90,179 @@ export function mergePrefillAnswers(
 /** UC-SPC-12 — پنل هم‌تیم فقط سلول‌های پر‌شده (نه skipped و نه خالی) */
 export function filterFilledPeerAnswers(rows: ClinicalPeerAnswerRow[]): ClinicalPeerAnswerRow[] {
   return (rows ?? []).filter((a) => !a.skippedByRule && hasAnswerValue(a));
+}
+
+const IDENTITY_PREFILL_KEYS = new Set([
+  "fullname",
+  "full_name",
+  "firstname",
+  "first_name",
+  "lastname",
+  "last_name",
+  "nationalid",
+  "national_id",
+  "phone",
+  "mobile",
+  "patientid",
+  "id",
+  "birthdate",
+  "birth_date",
+  "gender",
+  "age",
+  "maritalstatus",
+  "marital_status",
+]);
+
+/** فیلدهایی که از پرونده می‌آیند — پزشک نباید دوباره تایپ کند */
+export function isClinicalIdentityPrefill(prefillKey: string | null | undefined): boolean {
+  return IDENTITY_PREFILL_KEYS.has((prefillKey ?? "").trim().toLowerCase());
+}
+
+/** مقدار نمایشی هویت از Patient فعال (حتی اگر سرور هنوز prefill نکرده باشد) */
+export function clinicalPrefillFromPatient(
+  prefillKey: string | null | undefined,
+  patient: Pick<
+    PatientFullDto,
+    "fullName" | "nationalId" | "phone" | "gender" | "age" | "maritalStatus" | "serverId" | "birthDate"
+  >
+): string {
+  const key = (prefillKey ?? "").trim().toLowerCase();
+  switch (key) {
+    case "fullname":
+    case "full_name":
+      return patient.fullName?.trim() || "";
+    case "nationalid":
+    case "national_id":
+      return patient.nationalId?.trim() || "";
+    case "phone":
+    case "mobile":
+      return patient.phone?.trim() || "";
+    case "gender":
+      return patient.gender?.trim() || "";
+    case "age":
+      return patient.age != null ? String(patient.age) : "";
+    case "maritalstatus":
+    case "marital_status":
+      return patient.maritalStatus?.trim() || "";
+    case "birthdate":
+    case "birth_date":
+      return patient.birthDate?.trim() || "";
+    case "patientid":
+    case "id":
+      return patient.serverId?.trim() || "";
+    default:
+      return "";
+  }
+}
+
+/**
+ * قفل ویرایش: هویت پرونده همیشه؛ یا readOnlyIfPrefill وقتی مقدار داریم.
+ */
+export function isClinicalFieldLocked(
+  item: Pick<FormItemDefinition, "prefillFromPatient" | "readOnlyIfPrefill">,
+  displayValue: string
+): boolean {
+  if (isClinicalIdentityPrefill(item.prefillFromPatient)) return true;
+  if (item.readOnlyIfPrefill && displayValue.trim()) return true;
+  return false;
+}
+
+/** زمینهٔ نشست پزشک/کلینیک برای پر کردن خودکار متا فرم بالینی */
+export interface ClinicalSessionContext {
+  actorFullName: string;
+  clinicName: string;
+  /** روز مدنی ایران YYYY-MM-DD */
+  todayIso: string;
+  /** برچسب شمسی خوانا برای نمایش */
+  todayFa: string;
+}
+
+export type ClinicalAutoFill = {
+  valueRaw: string;
+  locked: boolean;
+  sourceLabel: string;
+};
+
+/**
+ * مقدار خودکار برای فیلدهای تکراری همهٔ پرونده‌ها:
+ * تاریخ امروز، پزشک لاگین، مرکز، نوع مطالعه از helpText، هویت پرونده.
+ */
+export function resolveClinicalAutoFill(
+  item: FormItemDefinition,
+  patient: Pick<
+    PatientFullDto,
+    "fullName" | "nationalId" | "phone" | "gender" | "age" | "maritalStatus" | "serverId" | "birthDate"
+  >,
+  session: ClinicalSessionContext
+): ClinicalAutoFill | null {
+  const fromKey = clinicalPrefillFromPatient(item.prefillFromPatient, patient);
+  if (fromKey) {
+    return { valueRaw: fromKey, locked: true, sourceLabel: "از پرونده" };
+  }
+
+  const key = (item.prefillFromPatient ?? "").trim().toLowerCase();
+  if (key === "today" || key === "todayiso" || key === "formdate") {
+    return { valueRaw: session.todayIso, locked: true, sourceLabel: "امروز" };
+  }
+  if (key === "doctor" || key === "doctorname" || key === "actinguser" || key === "reporter") {
+    if (session.actorFullName.trim()) {
+      return { valueRaw: session.actorFullName.trim(), locked: true, sourceLabel: "پزشک لاگین" };
+    }
+  }
+  if (key === "clinic" || key === "clinicname" || key === "center") {
+    if (session.clinicName.trim()) {
+      return { valueRaw: session.clinicName.trim(), locked: true, sourceLabel: "مرکز جاری" };
+    }
+  }
+
+  const label = item.labelFa.replace(/\s+/g, " ").trim();
+  const code = item.code.toLowerCase();
+  const tags = (item.coding?.aiTags ?? []).map((t) => t.toLowerCase());
+
+  if (tags.includes("formdate") || /تاریخ\s*(انجام|مراجعه|گزارش|ثبت)/.test(label)) {
+    return { valueRaw: session.todayIso, locked: true, sourceLabel: "امروز" };
+  }
+  if (/پزشک\s*(گزارش|معالج|انجام)|گزارش‌?کننده/.test(label) || /reporter|physician|doctor/.test(code)) {
+    if (session.actorFullName.trim()) {
+      return { valueRaw: session.actorFullName.trim(), locked: true, sourceLabel: "پزشک لاگین" };
+    }
+  }
+  if (/مرکز\s*(انجام|گزارش)|نام\s*مرکز|کلینیک/.test(label) || /center|facility|clinic/.test(code)) {
+    if (session.clinicName.trim()) {
+      return { valueRaw: session.clinicName.trim(), locked: true, sourceLabel: "مرکز جاری" };
+    }
+  }
+  if (/شناسه\s*پرونده|شماره\s*پرونده|کد\s*پرونده/.test(label)) {
+    const id = patient.serverId?.trim();
+    if (id) return { valueRaw: id, locked: true, sourceLabel: "از پرونده" };
+  }
+  if ((/^سن$/.test(label) || label === "سن (سال)") && patient.age != null) {
+    return { valueRaw: String(patient.age), locked: true, sourceLabel: "از پرونده" };
+  }
+  if (/نوع\s*(مطالعه|آزمون|تست|بررسی)/.test(label) && item.helpText.trim()) {
+    return { valueRaw: item.helpText.trim(), locked: true, sourceLabel: "قالب فرم" };
+  }
+  if (/نام\s*(و\s*)?نام\s*خانوادگی|نام کامل/.test(label) && patient.fullName?.trim()) {
+    return { valueRaw: patient.fullName.trim(), locked: true, sourceLabel: "از پرونده" };
+  }
+
+  return null;
+}
+
+/** میان‌بر لمسی مقادیر تیپیک برای فیلدهای عددی (تبلت) */
+export function clinicalNumberQuickTips(item: FormItemDefinition): string[] {
+  const blob = `${item.labelFa} ${item.code}`.toLowerCase();
+  if (/سیستول|systol|sbp/.test(blob)) return ["110", "120", "130", "140", "150", "160"];
+  if (/دیاستول|diastol|dbp/.test(blob)) return ["70", "75", "80", "85", "90", "100"];
+  if (/ضربان|heart.?rate|\bhr\b|atrial|vent/.test(blob)) return ["60", "70", "72", "80", "90", "100"];
+  if (/تنفس|resp|rr\b/.test(blob)) return ["12", "14", "16", "18", "20"];
+  if (/دما|temp|°c|سانتی/.test(blob)) return ["36.5", "36.8", "37", "37.5", "38"];
+  if (/قد|height|cm/.test(blob) && !/bmi|توده/.test(blob)) return ["155", "160", "165", "170", "175", "180"];
+  if (/وزن|weight|kg/.test(blob)) return ["55", "60", "70", "80", "90", "100"];
+  if (/\bpr\b|فاصله\s*pr/.test(blob)) return ["120", "140", "160", "180", "200"];
+  if (/qrs/.test(blob) && !/axis/.test(blob)) return ["80", "90", "100", "110", "120"];
+  if (/qtc/.test(blob)) return ["400", "420", "440", "460", "480"];
+  if (/\bqt\b|فاصله\s*qt/.test(blob)) return ["360", "380", "400", "420", "440"];
+  if (/axis|محور/.test(blob)) return ["-30", "0", "30", "60", "90"];
+  return [];
 }

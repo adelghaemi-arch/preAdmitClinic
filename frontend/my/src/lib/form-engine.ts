@@ -10,6 +10,7 @@ import { normalizeMaritalStatus } from "@/lib/marital-status";
 import { ageFromBirthIso } from "@/lib/person-identity";
 import { buildResidenceFromPatient, isResidenceAddressComplete } from "@/lib/residence-address";
 import type {
+  FamilyHistoryItem,
   FormAnswer,
   FormAnswerValue,
   FormDefinition,
@@ -19,6 +20,7 @@ import type {
   FormSectionDefinition,
   FormVisibilityRule,
   PatientFullDto,
+  SurgeryItem,
 } from "@/types/clinic";
 
 const UMLS_CUI_RE = /^C\d{7}$/;
@@ -177,6 +179,18 @@ export function isProfileIdentityItem(item: FormItemDefinition): boolean {
       item.coding?.aiTags?.some((t) => t === "fullName" || t === "nationalId" || t === "phone")
     )
   );
+}
+
+/** آدرس سکونت — برای پزشک در خلاصه پرونده نویز است (مالک موقع پر کردن می‌بیند). */
+export function isResidenceAddressItem(item: FormItemDefinition): boolean {
+  if (item.inputType === "residence_address") return true;
+  const key = (item.prefillFromPatient ?? "").toLowerCase();
+  if (key === "homeaddress" || key === "home_address" || key === "address" || key === "residence") {
+    return true;
+  }
+  // فقط فیلد سکونت/آدرس منزل — نه هر متنی که «residence» بالینی داشته باشد
+  if (/^آدرس(\s|$)|آدرس\s*محل\s*سکونت|آدرس\s*منزل/.test(item.labelFa.trim())) return true;
+  return /homeAddress|home_address|_residence$|_BASE_residence|_DEMO_residence/i.test(item.code);
 }
 
 /** فیلدهایی که در UI/progress/validate مالک دیده می‌شوند. */
@@ -567,6 +581,122 @@ export function isSpecialCaseAnswer(item: FormItemDefinition, answer: FormAnswer
   return false;
 }
 
+/** آیتم سابقه خانوادگی/ارثی — از coding یا برچسب کاتالوگ */
+export function isFamilyHistoryItem(item: FormItemDefinition): boolean {
+  const coding = normalizeCoding(item.coding);
+  if (coding.conceptKind === "family") return true;
+  if (coding.aiTags.some((t) => t === "family_hx" || t === "family_history")) return true;
+  return /سابقه\s*خانوادگ|بیماری\s*ارثی|family_?hx|family.?history/i.test(
+    `${item.code} ${item.labelFa}`
+  );
+}
+
+/** برچسب سوال yn را برای چیپ پرونده کوتاه می‌کند */
+function familyConditionLabel(labelFa: string): string {
+  return labelFa
+    .replace(/^آیا\s+در\s+خانواده\s+شما\s+سابقه\s+/u, "")
+    .replace(/^آیا\s+سابقه\s+/u, "")
+    .replace(/\s+وجود\s+دارد[?؟]?\s*$/u, "")
+    .replace(/[?؟]\s*$/u, "")
+    .trim() || labelFa;
+}
+
+/**
+ * استخراج سوابق خانوادگی مثبت از پاسخ submitted پیش‌پذیرش —
+ * کارت پرونده دیگر به آرایهٔ خالیِ API وابسته نیست.
+ */
+export function extractFamilyHistoryFromResponse(
+  form: FormDefinition,
+  response: FormResponse
+): FamilyHistoryItem[] {
+  const map = answerMap(response.answers);
+  const out: FamilyHistoryItem[] = [];
+  for (const item of form.items) {
+    if (!isFamilyHistoryItem(item)) continue;
+    const answer = map.get(item.code) ?? getAnswer(response.answers, item.code);
+    if (answer.skippedByRule) continue;
+    if (item.inputType === "yn_unk") {
+      if (answer.valueCode !== "yes") continue;
+      out.push({
+        id: item.code,
+        condition: familyConditionLabel(item.labelFa),
+        relation: answer.notes.trim() || "خویشاوند درجه یک",
+      });
+      continue;
+    }
+    if (!hasAnswerContent(item, answer)) continue;
+    out.push({
+      id: item.code,
+      condition: familyConditionLabel(item.labelFa),
+      relation: answer.notes.trim() || answer.valueRaw.trim() || "—",
+    });
+  }
+  return out;
+}
+
+/** جراحی / بستری / اقدام تهاجمی یا درمانی بیمارستانی در پرسشنامه */
+const SURGERY_HOSP_LABEL_RE =
+  /جراح[یي]|بستری|عمل\s|پیوند\s*عضو|بیوپس[یي]|کولونوسکوپ|آندوسکوپ|پرتودرمان|شیمی[‌\s]*درمان|لاپارا|آپاند|ماموگراف|سونوگراف[یي].*مداخل|رادیوتراپ/i;
+
+export function isSurgeryHospitalItem(item: FormItemDefinition): boolean {
+  // سابقه خانوادگی را دوباره در کارت جراحی نیاور
+  if (isFamilyHistoryItem(item)) return false;
+  const coding = normalizeCoding(item.coding);
+  if (
+    coding.aiTags.some((t) =>
+      /surgery|surgical|hospital|procedure|surgery_hx|hospital_hx/i.test(t)
+    )
+  ) {
+    return true;
+  }
+  return SURGERY_HOSP_LABEL_RE.test(`${item.code} ${item.labelFa}`);
+}
+
+function surgeryTypeLabel(labelFa: string): string {
+  return labelFa
+    .replace(/^آیا\s+/u, "")
+    .replace(/\s+داشته[‌\s]*اید[?؟]?\s*$/u, "")
+    .replace(/\s+انجام\s+داده[‌\s]*اید[?؟]?\s*$/u, "")
+    .replace(/\s+مصرف\s+می[‌\s]*کنید[?؟]?\s*$/u, "")
+    .replace(/[?؟]\s*$/u, "")
+    .trim() || labelFa;
+}
+
+/**
+ * استخراج سوابق جراحی/بستری/اقدام مرتبط از پاسخ submitted —
+ * کاتالوگ فعلی فیلد صریح «جراحی» کم دارد؛ برچسب/تگ مرتبط را پوشش می‌دهد.
+ */
+export function extractSurgeriesFromResponse(
+  form: FormDefinition,
+  response: FormResponse
+): SurgeryItem[] {
+  const map = answerMap(response.answers);
+  const out: SurgeryItem[] = [];
+  for (const item of form.items) {
+    if (!isSurgeryHospitalItem(item)) continue;
+    const answer = map.get(item.code) ?? getAnswer(response.answers, item.code);
+    if (answer.skippedByRule) continue;
+    if (item.inputType === "yn_unk") {
+      if (answer.valueCode !== "yes") continue;
+      out.push({
+        id: item.code,
+        type: surgeryTypeLabel(item.labelFa),
+        approxDate: "—",
+        notes: answer.notes.trim() || "ثبت در پرسشنامه پیش‌پذیرش",
+      });
+      continue;
+    }
+    if (!hasAnswerContent(item, answer)) continue;
+    out.push({
+      id: item.code,
+      type: surgeryTypeLabel(item.labelFa),
+      approxDate: "—",
+      notes: answer.notes.trim() || answer.valueRaw.trim() || "ثبت در پرسشنامه پیش‌پذیرش",
+    });
+  }
+  return out;
+}
+
 export function redFlagAnswers(
   form: FormDefinition,
   response: FormResponse
@@ -626,6 +756,8 @@ export function answersBySection(
           return { item, answer, isRedFlag, hasNotes, isSpecial };
         })
         .filter((row) => {
+          // آدرس برای مرور پزشک در chart مهم نیست
+          if (isResidenceAddressItem(row.item)) return false;
           if (!hasAnswerContent(row.item, row.answer)) return false;
           if (mode === "flags") return row.isSpecial;
           return true;

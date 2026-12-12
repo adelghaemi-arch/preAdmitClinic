@@ -1,7 +1,7 @@
 /*
  File: frontend/my/src/components/FormResponseSummary.tsx
  Description: خلاصه پاسخ پرسشنامه — مود اولویت بالینی (مثبت/توضیح/هشدار) و پرسشنامه کامل
- Parent Dependencies: form-engine, types/clinic
+ Parent Dependencies: form-engine, types/clinic, person-identity, persian
  */
 import React, { useEffect, useMemo, useState } from "react";
 import { AlertTriangle, ChevronDown, FileText, ListFilter } from "lucide-react";
@@ -17,6 +17,7 @@ import {
   type SectionAnswerBundle,
 } from "@/lib/form-engine";
 import { formatFaDate, toFaDigits } from "@/lib/persian";
+import { ageFromBirthIso } from "@/lib/person-identity";
 import { isIsoDay } from "@/lib/date-iso";
 
 export type FormSummaryViewMode = "flags" | "full";
@@ -32,53 +33,70 @@ interface FormResponseSummaryProps {
   showAiPayloadToggle?: boolean;
 }
 
-function formatAnswerDisplay(row: FormAnswerRow): string {
-  const { item, answer } = row;
-  if (item.inputType === "yn_unk") return ynLabel(answer.valueCode);
-  if (item.inputType === "date" && isIsoDay(answer.valueRaw)) return formatFaDate(answer.valueRaw);
-  return answer.valueRaw || "—";
+function isBirthDateItem(item: FormAnswerRow["item"]): boolean {
+  if (item.prefillFromPatient === "birthDate") return true;
+  return /birthDate|birth_date|تاریخ\s*تولد/i.test(`${item.code} ${item.labelFa}`);
 }
 
-function AnswerRowView({ row }: { row: FormAnswerRow }) {
-  const value = formatAnswerDisplay(row);
+function formatAnswerDisplay(row: FormAnswerRow, patient: PatientFullDto): string {
+  const { item, answer } = row;
+  if (item.inputType === "yn_unk") return ynLabel(answer.valueCode);
+  if (item.inputType === "date" && isIsoDay(answer.valueRaw)) {
+    const fa = formatFaDate(answer.valueRaw);
+    if (isBirthDateItem(item)) {
+      const age = ageFromBirthIso(answer.valueRaw) ?? patient.age ?? null;
+      if (age != null) return `${fa} (${toFaDigits(age)} ساله)`;
+    }
+    return fa;
+  }
+  // همهٔ ارقام نمایشی فارسی — مقدار خام ممکن است لاتین باشد
+  const raw = (answer.valueRaw || "").trim();
+  return raw ? toFaDigits(raw) : "—";
+}
+
+function AnswerRowView({ row, patient }: { row: FormAnswerRow; patient: PatientFullDto }) {
+  const value = formatAnswerDisplay(row, patient);
   const notes =
     row.hasNotes || (row.answer.notes.trim() && (row.item.inputType !== "yn_unk" || row.answer.valueCode === "yes"))
       ? row.answer.notes.trim()
       : "";
+  const emphasized = row.isRedFlag || Boolean(notes);
   return (
     <div
-      className={`rounded-lg px-2.5 py-2 text-[11px] leading-5 ${
+      className={`rounded-md px-2 py-1 text-[11px] leading-snug ${emphasized ? "sm:col-span-2" : ""} ${
         row.isRedFlag
           ? "border border-rose-200 bg-rose-50 text-rose-950"
           : notes
             ? "border border-amber-200 bg-amber-50/80 text-slate-800"
-            : "border border-transparent text-slate-700"
+            : "text-slate-700"
       }`}
     >
-      <div className="flex flex-wrap items-start gap-1.5">
+      <div className="flex flex-wrap items-baseline gap-x-1 gap-y-0.5">
         {row.isRedFlag && (
-          <span className="mt-0.5 inline-flex items-center gap-0.5 rounded bg-rose-100 px-1.5 py-0.5 text-[9px] font-bold text-rose-800">
-            <AlertTriangle className="h-3 w-3" />
+          <span className="inline-flex items-center gap-0.5 rounded bg-rose-100 px-1 py-0.5 text-[9px] font-bold text-rose-800">
+            <AlertTriangle className="h-2.5 w-2.5" />
             هشدار
           </span>
         )}
         {!row.isRedFlag && notes ? (
-          <span className="mt-0.5 rounded bg-amber-100 px-1.5 py-0.5 text-[9px] font-bold text-amber-900">نکته</span>
+          <span className="rounded bg-amber-100 px-1 py-0.5 text-[9px] font-bold text-amber-900">نکته</span>
         ) : null}
-        <div className="min-w-0 flex-1">
-          <span className="font-medium">{row.item.labelFa}: </span>
+        <span className="min-w-0">
+          <span className="text-slate-500">{row.item.labelFa}: </span>
           <span
             className={
               row.isRedFlag || (row.item.inputType === "yn_unk" && row.answer.valueCode === "yes")
-                ? "font-semibold"
-                : ""
+                ? "font-semibold text-slate-900"
+                : "font-medium text-slate-800"
             }
           >
             {value}
           </span>
-          {notes ? <div className="mt-0.5 text-[10px] text-slate-600">توضیح: {notes}</div> : null}
-        </div>
+        </span>
       </div>
+      {notes && emphasized ? (
+        <div className="mt-0.5 text-[10px] leading-snug text-slate-600">توضیح: {notes}</div>
+      ) : null}
     </div>
   );
 }
@@ -88,11 +106,13 @@ function SectionDrillDown({
   expandAll,
   openSectionId,
   onOpenSection,
+  patient,
 }: {
   bundles: SectionAnswerBundle[];
   expandAll: boolean;
   openSectionId: string | null;
   onOpenSection: (id: string | null) => void;
+  patient: PatientFullDto;
 }) {
   if (!bundles.length) {
     return (
@@ -103,7 +123,7 @@ function SectionDrillDown({
   }
 
   return (
-    <div className="space-y-2">
+    <div className="space-y-1.5">
       {bundles.map((bundle) => {
         const open = expandAll || openSectionId === bundle.section.id;
         return (
@@ -117,24 +137,24 @@ function SectionDrillDown({
               type="button"
               disabled={expandAll}
               onClick={() => onOpenSection(open && !expandAll ? null : bundle.section.id)}
-              className={`flex w-full items-center justify-between gap-2 px-3 py-2.5 text-right ${
+              className={`flex w-full items-center justify-between gap-2 px-2.5 py-2 text-right ${
                 expandAll ? "cursor-default" : "hover:bg-slate-50"
               }`}
             >
               <div className="min-w-0">
                 <div className="text-[11px] font-semibold text-slate-800">{bundle.section.title}</div>
-                <div className="mt-0.5 flex flex-wrap gap-1.5 text-[9px]">
+                <div className="mt-0.5 flex flex-wrap gap-1 text-[9px]">
                   {bundle.flagCount > 0 && (
-                    <span className="rounded-full bg-rose-100 px-2 py-0.5 font-bold text-rose-800">
+                    <span className="rounded-full bg-rose-100 px-1.5 py-0.5 font-bold text-rose-800">
                       {toFaDigits(bundle.flagCount)} هشدار
                     </span>
                   )}
                   {bundle.specialCount > 0 && (
-                    <span className="rounded-full bg-slate-100 px-2 py-0.5 font-medium text-slate-600">
+                    <span className="rounded-full bg-slate-100 px-1.5 py-0.5 font-medium text-slate-600">
                       {toFaDigits(bundle.specialCount)} مورد خاص
                     </span>
                   )}
-                  <span className="rounded-full bg-slate-50 px-2 py-0.5 text-slate-500">
+                  <span className="rounded-full bg-slate-50 px-1.5 py-0.5 text-slate-500">
                     {toFaDigits(bundle.rows.length)} پاسخ
                   </span>
                 </div>
@@ -144,10 +164,13 @@ function SectionDrillDown({
               )}
             </button>
             {open && (
-              <div className="space-y-1.5 border-t border-slate-100 px-2.5 py-2.5">
-                {bundle.rows.map((row) => (
-                  <AnswerRowView key={row.item.code} row={row} />
-                ))}
+              <div className="border-t border-slate-100 px-2 py-1.5">
+                {/* دو ستونه فشرده تا فهرست دموگرافیک ارتفاع زیادی نگیرد */}
+                <div className="grid gap-x-3 gap-y-0.5 sm:grid-cols-2">
+                  {bundle.rows.map((row) => (
+                    <AnswerRowView key={row.item.code} row={row} patient={patient} />
+                  ))}
+                </div>
               </div>
             )}
           </div>
@@ -298,6 +321,7 @@ export function FormResponseSummary({
         expandAll={expandAll}
         openSectionId={openSectionId}
         onOpenSection={setOpenSectionId}
+        patient={patient}
       />
 
       {showAiPayloadToggle && payload && (

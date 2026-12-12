@@ -37,8 +37,8 @@ export function formatFaDate(isoDate: string | null | undefined): string {
   // Noon + Asia/Tehran keeps the civil day stable while Intl renders Jalali.
   const parsed = new Date(`${isoDate}T12:00:00+03:30`);
   if (Number.isNaN(parsed.getTime())) return isoDate;
+  // بدون نام روز هفته — برای پرونده/فرم بالینی نویز است
   return new Intl.DateTimeFormat("fa-IR", {
-    weekday: "long",
     day: "numeric",
     month: "long",
     year: "numeric",

@@ -208,8 +208,19 @@ public sealed class ClinicalFormService(
             OpenedAt = DateTime.UtcNow
         };
         await clinical.AddVisitAsync(visit, ct);
-        await uow.SaveChangesAsync(ct);
-        return MapVisit(visit);
+        try
+        {
+            await uow.SaveChangesAsync(ct);
+            return MapVisit(visit);
+        }
+        catch (InvalidOperationException ex) when (ex.Message == "CLINICAL_VISIT_OPEN_CONFLICT")
+        {
+            // مسابقهٔ دو Ensure هم‌زمان (مثلاً React Strict Mode): ایندکس یکتای visit باز
+            var raced = await clinical.GetOpenVisitAsync(clinicId, patientId, ct);
+            if (raced is not null)
+                return MapVisit(raced);
+            throw;
+        }
     }
 
     public async Task<ClinicalVisitDto?> GetCurrentVisitAsync(Guid clinicId, Guid patientId, CancellationToken ct = default)
@@ -463,16 +474,17 @@ public sealed class ClinicalFormService(
         var prefill = new List<FormAnswerInput>();
         foreach (var item in form.Items)
         {
-            // مقدار ذخیره‌شدهٔ خود پزشک اولویت دارد
-            if (answerMap.TryGetValue(item.Code, out var existing) && !string.IsNullOrWhiteSpace(existing))
+            // ردیف پاسخ خود پزشک (حتی خالی عمدی) مانع prefill مفهومی است
+            if (my is not null && answerMap.ContainsKey(item.Code))
             {
-                var mineAns = my!.Answers.First(a => a.ItemCode.Equals(item.Code, StringComparison.OrdinalIgnoreCase));
+                var mineAns = my.Answers.First(a => a.ItemCode.Equals(item.Code, StringComparison.OrdinalIgnoreCase));
                 prefill.Add(new FormAnswerInput(mineAns.ItemCode, mineAns.ValueCode, mineAns.ValueRaw, mineAns.Notes, mineAns.SkippedByRule));
                 continue;
             }
 
             var cref = FormConceptCoding.Resolve(item.Code, item.CodingJson);
-            if (conceptLookup.TryGetValue($"{cref.System}|{cref.ConceptKey}", out var cv))
+            if (conceptLookup.TryGetValue($"{cref.System}|{cref.ConceptKey}", out var cv)
+                && (!string.IsNullOrWhiteSpace(cv.ValueCode) || !string.IsNullOrWhiteSpace(cv.ValueRaw)))
             {
                 prefill.Add(new FormAnswerInput(item.Code, cv.ValueCode, cv.ValueRaw, cv.Notes, false));
                 answerMap[item.Code] = cv.ValueCode ?? cv.ValueRaw;
@@ -513,12 +525,25 @@ public sealed class ClinicalFormService(
         foreach (var answer in response.Answers)
         {
             if (answer.SkippedByRule) continue;
-            if (string.IsNullOrWhiteSpace(answer.ValueCode) && string.IsNullOrWhiteSpace(answer.ValueRaw))
-                continue;
             if (!itemsByCode.TryGetValue(answer.ItemCode, out var item)) continue;
 
             var cref = FormConceptCoding.Resolve(item.Code, item.CodingJson);
             var existing = await clinical.GetConceptAsync(patientId, cref.System, cref.ConceptKey, ct);
+            var cleared = string.IsNullOrWhiteSpace(answer.ValueCode) && string.IsNullOrWhiteSpace(answer.ValueRaw);
+
+            // پاک‌سازی عمدی: concept متناظر هم خالی شود تا hydrate دوباره پر نکند
+            if (cleared)
+            {
+                if (existing is null) continue;
+                existing.ValueCode = null;
+                existing.ValueRaw = null;
+                existing.Notes = null;
+                existing.SourceResponseId = response.Id;
+                existing.UpdatedByUserId = actingUserId;
+                existing.UpdatedAt = DateTime.UtcNow;
+                continue;
+            }
+
             if (existing is null)
             {
                 await clinical.AddConceptAsync(new PatientConceptValue
@@ -548,16 +573,42 @@ public sealed class ClinicalFormService(
     private static FormAnswerInput? TryPrefillFromPatient(FormItem item, Patient patient)
     {
         if (string.IsNullOrWhiteSpace(item.PrefillFromPatient)) return null;
+        var person = patient.Person;
         return item.PrefillFromPatient.Trim().ToLowerInvariant() switch
         {
-            "birthdate" or "birth_date" when patient.Person.BirthDate is DateOnly bd
+            // هویت از پرونده — پزشک دوباره تایپ نکند (ویزیت ECG/اکو/…)
+            "fullname" or "full_name" when !string.IsNullOrWhiteSpace(ComposeFullName(person))
+                => new FormAnswerInput(item.Code, null, ComposeFullName(person), null, false),
+            "firstname" or "first_name" when !string.IsNullOrWhiteSpace(person.FirstName)
+                => new FormAnswerInput(item.Code, null, person.FirstName, null, false),
+            "lastname" or "last_name" when !string.IsNullOrWhiteSpace(person.LastName)
+                => new FormAnswerInput(item.Code, null, person.LastName, null, false),
+            "nationalid" or "national_id" when !string.IsNullOrWhiteSpace(person.NationalId)
+                => new FormAnswerInput(item.Code, null, person.NationalId, null, false),
+            "phone" or "mobile" when !string.IsNullOrWhiteSpace(person.Mobile)
+                => new FormAnswerInput(item.Code, null, person.Mobile, null, false),
+            "patientid" or "id" => new FormAnswerInput(item.Code, null, patient.Id.ToString(), null, false),
+            "birthdate" or "birth_date" when person.BirthDate is DateOnly bd
                 => new FormAnswerInput(item.Code, null, bd.ToString("yyyy-MM-dd"), null, false),
-            "gender" when !string.IsNullOrWhiteSpace(patient.Person.Gender)
-                => new FormAnswerInput(item.Code, patient.Person.Gender, patient.Person.Gender, null, false),
+            "gender" when !string.IsNullOrWhiteSpace(person.Gender)
+                => new FormAnswerInput(item.Code, person.Gender, person.Gender, null, false),
             "maritalstatus" or "marital_status" when !string.IsNullOrWhiteSpace(patient.MaritalStatus)
                 => new FormAnswerInput(item.Code, patient.MaritalStatus, patient.MaritalStatus, null, false),
+            "age" when person.BirthDate is DateOnly birth
+                => new FormAnswerInput(item.Code, null, AgeYears(birth).ToString(), null, false),
             _ => null
         };
+    }
+
+    private static string ComposeFullName(Person person) =>
+        $"{person.FirstName} {person.LastName}".Trim();
+
+    private static int AgeYears(DateOnly birth)
+    {
+        var today = DateOnly.FromDateTime(DateTime.UtcNow);
+        var age = today.Year - birth.Year;
+        if (birth > today.AddYears(-age)) age--;
+        return Math.Max(0, age);
     }
 
     public async Task<FormPackageImportResult> ImportPackageAsync(

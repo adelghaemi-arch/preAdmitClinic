@@ -1,30 +1,60 @@
 ﻿/*
  File: frontend/my/src/components/SpecialistProfile.tsx
- Description: فهرست همهٔ بیماران کلینیک + پروندهٔ اولویت‌دار (مثبت/توضیح) و مدارک برای پزشک
- Parent Dependencies: FormResponseSummary, specialist-patient-map, ClinicOrchestratorApp
+ Description: فهرست بیماران + پرونده + تکمیل فرم بالینی با مینیمایز پایدار (UC-SPC-21)
+ Parent Dependencies: FormResponseSummary, ClinicalFormFillPanel, clinical-chart-form-session
  */
 import { ResultAttachment } from "./ResultAttachment";
 
 import { AppInput } from "@/components/AppInput";
-import React, { useCallback, useEffect, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   AlertTriangle,
   FlaskConical,
   FolderOpen,
+  Maximize2,
+  Minimize2,
   Pill,
   Search,
   ShieldAlert,
   Stethoscope,
+  X,
 } from "lucide-react";
 import type { ClinicSnapshot, PatientFullDto, PatientIntakeDocumentGroup } from "@/types/clinic";
 import { formatFaTime, toFaDigits } from "@/lib/persian";
+import {
+  extractFamilyHistoryFromResponse,
+  extractSurgeriesFromResponse,
+  resolveFormFromResponse,
+  submittedResponse,
+} from "@/lib/form-engine";
 import { FormResponseSummary } from "./FormResponseSummary";
 import { IntakeFileThumbGrid } from "./IntakeFileThumbGrid";
 import type { SpecialistDirectoryRow } from "@/lib/specialist-patient-map";
 import { intakeDocumentLabelFa, isIntakeDocumentType } from "@/lib/intake-documents";
 import { SpecialistReportRunner } from "@/features/report-builder/SpecialistReportRunner";
+import {
+  ClinicalFormFillPanel,
+  type ClinicalFormFillPanelHandle,
+} from "./ClinicalFormFillPanel";
+import {
+  closeChartForm,
+  createIdleChartFormSession,
+  expandChartForm,
+  minimizeChartForm,
+  shouldShowChartFormDock,
+  switchChartFormPatient,
+  type ChartFormSessionState,
+} from "@/lib/clinical-chart-form-session";
 
 type SpecialistSection = "waiting" | "brief";
+
+/** وضعیت پاسخ بالینی برای نمایش فارسی در کارت خلاصه */
+function clinicalResponseStatusFa(raw?: string | null): string {
+  const s = (raw ?? "").toLowerCase();
+  if (s === "draft") return "پیش‌نویس";
+  if (s === "submitted") return "ارسال‌شده";
+  return raw?.trim() || "—";
+}
 
 interface SpecialistProfileProps {
   snapshot: ClinicSnapshot;
@@ -37,6 +67,10 @@ interface SpecialistProfileProps {
   initialPatientId?: number;
   /** Logged-in app user id — used to default the doctor desk from staff.appUserId. */
   sessionUserId?: number;
+  /** هم‌ترازی بیمار پرونده با orchestrator (clinical-forms و URL) */
+  onSelectPatient?: (patientId: number) => void;
+  /** نام پزشک لاگین برای autofill «پزشک گزارش‌کننده» */
+  actorFullName?: string;
 }
 
 function groupDocumentsByType(docs: PatientIntakeDocumentGroup[] | undefined) {
@@ -60,6 +94,8 @@ export function SpecialistProfile({
   embedded = false,
   initialPatientId,
   sessionUserId,
+  onSelectPatient,
+  actorFullName = "",
 }: SpecialistProfileProps) {
   // _onSwitchToPatientMobile تا پذیرش/مسیر V2 در props می‌ماند؛ در demock v1 مصرف ندارد
   void _onSwitchToPatientMobile;
@@ -151,6 +187,13 @@ export function SpecialistProfile({
   const [directoryBusy, setDirectoryBusy] = useState(false);
   const [directoryError, setDirectoryError] = useState("");
   const [chartBusy, setChartBusy] = useState(false);
+  // UC-SPC-21 — پنل فرم روی پرونده + داک مینیمایز
+  const [chartFormSession, setChartFormSession] = useState<ChartFormSessionState>(() =>
+    createIdleChartFormSession(initialPatientId ?? 0)
+  );
+  const [chartFormDirty, setChartFormDirty] = useState(false);
+  const [chartFormFlushError, setChartFormFlushError] = useState("");
+  const fillPanelRef = useRef<ClinicalFormFillPanelHandle>(null);
 
   const clinicId =
     snapshot.platform.clinics.find((c) => c.isCurrentTenant)?.id ??
@@ -200,6 +243,25 @@ export function SpecialistProfile({
   const activePatient: PatientFullDto | undefined =
     hydratedPatient ?? queueEntry?.patient ?? myPatients[0]?.patient;
 
+  // اگر chart بدون formDef merge شده، از پاسخ + کاتالوگ snapshot دوباره استخراج کن
+  const familyHistoryItems = useMemo(() => {
+    if (!activePatient) return [];
+    if (activePatient.familyHistory?.length) return activePatient.familyHistory;
+    const response = submittedResponse(activePatient);
+    const form = resolveFormFromResponse(snapshot.forms ?? [], response);
+    if (!form || !response) return [];
+    return extractFamilyHistoryFromResponse(form, response);
+  }, [activePatient, snapshot.forms]);
+
+  const surgeryItems = useMemo(() => {
+    if (!activePatient) return [];
+    if (activePatient.surgeries?.length) return activePatient.surgeries;
+    const response = submittedResponse(activePatient);
+    const form = resolveFormFromResponse(snapshot.forms ?? [], response);
+    if (!form || !response) return [];
+    return extractSurgeriesFromResponse(form, response);
+  }, [activePatient, snapshot.forms]);
+
   const activeEntry = activePatient
     ? {
         patient: activePatient,
@@ -227,6 +289,38 @@ export function SpecialistProfile({
       }
     : undefined;
 
+  const selectPatientLocal = useCallback(
+    async (nextId: number): Promise<boolean> => {
+      if (nextId === selectedPatientId) {
+        onSelectPatient?.(nextId);
+        return true;
+      }
+      let flushOk = true;
+      if (chartFormSession.mode !== "idle" && chartFormDirty) {
+        flushOk = (await fillPanelRef.current?.flushDraft()) ?? false;
+        if (!flushOk) {
+          setChartFormFlushError("پیش‌نویس ذخیره نشد؛ تعویض بیمار انجام نشد.");
+          return false;
+        }
+      }
+      const switched = switchChartFormPatient(chartFormSession, nextId, {
+        dirty: chartFormDirty,
+        flushOk,
+      });
+      if (!switched.ok) {
+        setChartFormFlushError("پیش‌نویس ذخیره نشد؛ تعویض بیمار انجام نشد.");
+        return false;
+      }
+      setChartFormSession(switched.state);
+      setChartFormDirty(false);
+      setChartFormFlushError("");
+      setSelectedPatientId(nextId);
+      onSelectPatient?.(nextId);
+      return true;
+    },
+    [selectedPatientId, chartFormSession, chartFormDirty, onSelectPatient]
+  );
+
   const openChart = async (row: SpecialistDirectoryRow) => {
     setChartBusy(true);
     try {
@@ -235,7 +329,8 @@ export function SpecialistProfile({
         serverPatientId: row.serverId,
       })) as { ok?: boolean; patientId?: number };
       const nextId = Number(data?.patientId ?? row.localId);
-      setSelectedPatientId(nextId);
+      const ok = await selectPatientLocal(nextId);
+      if (!ok) return;
       setSection("brief");
     } catch {
       // toast از orchestrator
@@ -262,16 +357,74 @@ export function SpecialistProfile({
           )
         ) ?? candidates[0];
       if (priority) {
-        setSelectedPatientId(priority.id);
+        void selectPatientLocal(priority.id);
       }
     }
   };
 
-  return (
-    <div className="module-content space-y-5">
-      {/* Right-hand RTL Specialist Sidebar */}
-      
+  const openChartFormPanel = (formId?: string | null, formTitle?: string) => {
+    if (!activePatient) return;
+    setChartFormFlushError("");
+    setChartFormSession(
+      expandChartForm(
+        chartFormSession,
+        formId?.trim() || chartFormSession.formId || "",
+        formTitle?.trim() || chartFormSession.formTitle || "فرم بالینی",
+        activePatient.id
+      )
+    );
+    if (section !== "brief") setSection("brief");
+    // فضای کاری فرم همان‌جا فوکوس شود (به‌خصوص روی تبلت)
+    requestAnimationFrame(() => {
+      document.getElementById("clinical-chart-fill-stage")?.scrollIntoView({
+        behavior: "smooth",
+        block: "start",
+      });
+    });
+  };
 
+  const handleMinimizeChartForm = async () => {
+    const flushOk = (await fillPanelRef.current?.flushDraft()) ?? true;
+    if (!flushOk) {
+      setChartFormFlushError("پیش‌نویس ذخیره نشد؛ مینیمایز انجام نشد تا داده از دست نرود.");
+      return;
+    }
+    setChartFormFlushError("");
+    setChartFormDirty(false);
+    setChartFormSession((prev) => minimizeChartForm(prev, true));
+  };
+
+  const handleCloseChartForm = async () => {
+    // در minimized پیش‌نویس قبلاً flush شده؛ پنل unmount است
+    if (chartFormSession.mode === "expanded" && chartFormDirty) {
+      const flushOk = (await fillPanelRef.current?.flushDraft()) ?? false;
+      if (!flushOk) {
+        setChartFormFlushError("پیش‌نویس ذخیره نشد؛ پنل بسته نشد.");
+        return;
+      }
+    }
+    setChartFormDirty(false);
+    setChartFormFlushError("");
+    setChartFormSession(closeChartForm(activePatient?.id ?? 0));
+  };
+
+  const handleResumeChartForm = () => {
+    if (!chartFormSession.formId || !activePatient) return;
+    setChartFormSession(
+      expandChartForm(
+        chartFormSession,
+        chartFormSession.formId,
+        chartFormSession.formTitle,
+        activePatient.id
+      )
+    );
+    setSection("brief");
+  };
+
+  return (
+    <div
+      className={`module-content space-y-5 ${shouldShowChartFormDock(chartFormSession) ? "pb-24" : ""}`}
+    >
       {/* Main Specialist Content Area */}
       <section className="min-w-0 space-y-5">
         <div className="module-toolbar">
@@ -430,9 +583,11 @@ export function SpecialistProfile({
             {/* Patient Header Strip */}
             <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-slate-200 bg-white p-4 shadow-2xs">
               <div>
-                <div className="flex items-center gap-2">
+                <div className="flex flex-wrap items-center gap-2">
                   <h1 className="text-lg font-extrabold text-slate-900">
-                    خلاصه پرونده: {activeEntry.patient.fullName}
+                    {chartFormSession.mode === "expanded"
+                      ? activeEntry.patient.fullName
+                      : `خلاصه پرونده: ${activeEntry.patient.fullName}`}
                   </h1>
                   <span className="rounded-full bg-slate-100 px-2.5 py-0.5 text-xs font-bold text-slate-700">
                     {toFaDigits(activeEntry.patient.age)} ساله •{" "}
@@ -446,20 +601,105 @@ export function SpecialistProfile({
                 </p>
               </div>
 
-              <div className="flex items-center gap-2">
-                <button
-                  type="button"
-                  onClick={() => setSection("waiting")}
-                  className="rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-bold text-slate-700 hover:bg-slate-50"
-                >
-                  بازگشت به فهرست
-                </button>
-                <p className="rounded-xl border border-sky-200 bg-sky-50 px-3 py-2 text-[11px] font-semibold text-sky-900">
-                  مستندسازی و ویزیت از منوی «فرم‌های بالینی و ویزیت»
-                </p>
+              <div className="flex flex-wrap items-center gap-2">
+                {chartFormSession.mode !== "expanded" && (
+                  <button
+                    type="button"
+                    onClick={() => setSection("waiting")}
+                    className="min-h-11 rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-bold text-slate-700 hover:bg-slate-50"
+                  >
+                    بازگشت به فهرست
+                  </button>
+                )}
+                {/* UC-SPC-21 — تکمیل فرم بالینی همان‌جا روی پرونده */}
+                {chartFormSession.mode === "expanded" ? (
+                  <>
+                    <button
+                      type="button"
+                      className="secondary-button min-h-11 inline-flex items-center gap-1.5 text-xs"
+                      onClick={() => void handleMinimizeChartForm()}
+                    >
+                      <Minimize2 className="h-3.5 w-3.5" />
+                      پرونده را ببین
+                    </button>
+                    <button
+                      type="button"
+                      className="secondary-button min-h-11 inline-flex items-center gap-1 text-xs"
+                      onClick={() => void handleCloseChartForm()}
+                    >
+                      <X className="h-3.5 w-3.5" />
+                      بستن فرم
+                    </button>
+                  </>
+                ) : (
+                  <button
+                    type="button"
+                    disabled={!activeEntry.patient.serverId}
+                    onClick={() => openChartFormPanel()}
+                    className="min-h-11 rounded-xl bg-teal-700 px-4 py-2 text-xs font-bold text-white hover:bg-teal-800 disabled:opacity-50"
+                  >
+                    تکمیل فرم بالینی
+                  </button>
+                )}
               </div>
             </div>
 
+            {chartFormFlushError && (
+              <div className="rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 text-xs font-bold text-rose-800">
+                {chartFormFlushError}
+              </div>
+            )}
+
+            {/* فضای کاری تمام‌عرض روی پرونده — خلاصه تا مینیمایز پنهان می‌ماند */}
+            {chartFormSession.mode === "expanded" && activeEntry.patient.serverId && (
+              <div
+                id="clinical-chart-fill-stage"
+                className="min-w-0 overflow-hidden rounded-2xl border border-[#c5ddd0] bg-white p-3 shadow-sm md:p-5"
+              >
+                <ClinicalFormFillPanel
+                  key={`chart-fill-${activeEntry.patient.id}-expanded`}
+                  ref={fillPanelRef}
+                  clinicId={clinicId}
+                  patient={activeEntry.patient}
+                  layout="chart"
+                  actorFullName={
+                    actorFullName ||
+                    activeDoctor?.fullName ||
+                    ""
+                  }
+                  clinicName={
+                    snapshot.platform.clinics.find((c) => c.isCurrentTenant)?.name ??
+                    snapshot.platform.clinics[0]?.name ??
+                    ""
+                  }
+                  initialFormId={chartFormSession.formId || null}
+                  onDirtyChange={setChartFormDirty}
+                  onActiveMetaChange={(meta) => {
+                    if (!meta.formId) return;
+                    setChartFormSession((prev) =>
+                      expandChartForm(prev, meta.formId!, meta.title, activeEntry.patient.id)
+                    );
+                  }}
+                  onRequestMinimize={() => void handleMinimizeChartForm()}
+                  onSubmitted={() => {
+                    setChartFormDirty(false);
+                    setChartFormSession(closeChartForm(activeEntry.patient.id));
+                    // تازه‌سازی خلاصهٔ chart پس از ارسال
+                    if (activeEntry.patient.serverId) {
+                      void onAction({
+                        action: "OPEN_SPECIALIST_CHART",
+                        serverPatientId: activeEntry.patient.serverId,
+                        silent: true,
+                      });
+                    }
+                  }}
+                />
+              </div>
+            )}
+
+            {/* وقتی فرم باز است، intake/گزارش پنهان — با مینیمایز برمی‌گردند */}
+            {chartFormSession.mode !== "expanded" && (
+              <>
             {activeEntry.patient.serverId ? (
               <SpecialistReportRunner
                 clinicId={
@@ -560,14 +800,16 @@ export function SpecialistProfile({
                   {(activeEntry.patient.clinicalChartSummaries?.length ?? 0) > 0 ? (
                     <div className="mt-3 space-y-2">
                       {activeEntry.patient.clinicalChartSummaries!.map((s) => (
-                        <div
+                        <button
+                          type="button"
                           key={s.responseId}
-                          className="rounded-xl border border-sky-100 bg-sky-50/60 p-3 text-xs"
+                          onClick={() => openChartFormPanel(s.formId, s.formTitle)}
+                          className="block w-full rounded-xl border border-sky-100 bg-sky-50/60 p-3 text-right text-xs hover:border-teal-300 hover:bg-teal-50/50"
                         >
                           <div className="flex items-center justify-between gap-2">
                             <span className="font-extrabold text-sky-950">{s.formTitle}</span>
                             <span className="rounded-md bg-white px-2 py-0.5 text-[11px] font-bold text-slate-600">
-                              {s.status} · {toFaDigits(s.filledCount)} فیلد
+                              {clinicalResponseStatusFa(s.status)} · {toFaDigits(s.filledCount)} فیلد
                             </span>
                           </div>
                           <p className="mt-1 text-[11px] text-slate-500">
@@ -575,17 +817,18 @@ export function SpecialistProfile({
                             {s.submittedAt
                               ? ` · ارسال ${formatFaTime(s.submittedAt)}`
                               : " · پیش‌نویس"}
+                            {" · کلیک برای ادامه در پرونده"}
                           </p>
-                        </div>
+                        </button>
                       ))}
                       <p className="text-[11px] text-slate-500">
-                        جزئیات کامل در «فرم‌های بالینی و ویزیت».
+                        می‌توانید از همین پرونده ادامه دهید یا از «فرم‌های بالینی و ویزیت» برای peers و اتمام ویزیت استفاده کنید.
                       </p>
                     </div>
                   ) : activeEntry.patient.clinicalNotes.length === 0 ? (
                     <p className="mt-2 text-xs text-slate-500">
-                      یادداشت آزاد دیگر در API ذخیره نمی‌شود. برای مستندسازی و دیدن
-                      پاسخ همکاران به «فرم‌های بالینی و ویزیت» بروید.
+                      یادداشت آزاد دیگر در API ذخیره نمی‌شود. با «تکمیل فرم بالینی» روی همین پرونده
+                      مستندسازی کنید؛ پاسخ همکاران کامل در hub ویزیت است.
                     </p>
                   ) : (
                     <div className="mt-3 space-y-3">
@@ -750,19 +993,20 @@ export function SpecialistProfile({
                   <h2 className="text-sm font-extrabold text-slate-900">
                     سوابق جراحی و بستری قبلی
                   </h2>
-                  {activeEntry.patient.surgeries.length === 0 ? (
+                  {surgeryItems.length === 0 ? (
                     <p className="mt-2 text-xs text-slate-500">
-                      سابقه جراحی ثبت نشده است.
+                      سابقه جراحی/بستری یا اقدام مرتبط در پرسشنامه ثبت نشده است.
                     </p>
                   ) : (
                     <ul className="mt-2.5 space-y-2 text-xs">
-                      {activeEntry.patient.surgeries.map((s) => (
+                      {surgeryItems.map((s) => (
                         <li
                           key={s.id}
                           className="rounded-xl bg-slate-50 p-2.5 text-slate-800"
                         >
-                          <span className="font-bold">{s.type}</span> (
-                          {s.approxDate}) — {s.notes}
+                          <span className="font-bold">{s.type}</span>
+                          {s.approxDate && s.approxDate !== "—" ? ` (${s.approxDate})` : ""}
+                          {s.notes ? ` — ${s.notes}` : ""}
                         </li>
                       ))}
                     </ul>
@@ -773,18 +1017,19 @@ export function SpecialistProfile({
                   <h2 className="text-sm font-extrabold text-slate-900">
                     سوابق بیماری ارثی و خانوادگی
                   </h2>
-                  {activeEntry.patient.familyHistory.length === 0 ? (
+                  {familyHistoryItems.length === 0 ? (
                     <p className="mt-2 text-xs text-slate-500">
                       موردی ثبت نشده است.
                     </p>
                   ) : (
                     <div className="mt-2.5 flex flex-wrap gap-1.5">
-                      {activeEntry.patient.familyHistory.map((f) => (
+                      {familyHistoryItems.map((f) => (
                         <span
                           key={f.id}
                           className="rounded-lg bg-slate-100 px-2.5 py-1 text-xs font-semibold text-slate-800"
                         >
-                          {f.condition} ({f.relation})
+                          {f.condition}
+                          {f.relation ? ` (${f.relation})` : ""}
                         </span>
                       ))}
                     </div>
@@ -792,10 +1037,50 @@ export function SpecialistProfile({
                 </div>
               </div>
             </div>
+              </>
+            )}
           </div>
         )}
 
       </section>
+
+      {/* UC-SPC-21 — داک ثابت پایین تا مینیمایز گم نشود (حتی روی تب فهرست) */}
+      {shouldShowChartFormDock(chartFormSession) && (
+        <div
+          className="fixed inset-x-0 bottom-0 z-40 border-t border-teal-300 bg-teal-900/95 px-4 py-3 text-white shadow-lg backdrop-blur-md"
+          role="status"
+          aria-live="polite"
+        >
+          <div className="mx-auto flex max-w-5xl flex-wrap items-center justify-between gap-3">
+            <div className="min-w-0">
+              <p className="truncate text-sm font-extrabold">
+                پیش‌نویس فرم بالینی · {chartFormSession.formTitle || "فرم"}
+              </p>
+              <p className="text-[11px] text-teal-100">
+                ذخیره شد — برای دیدن پرونده جمع شده؛ با «ادامه» دوباره باز کنید.
+              </p>
+            </div>
+            <div className="flex flex-wrap gap-2">
+              <button
+                type="button"
+                className="inline-flex items-center gap-1 rounded-xl bg-white px-3 py-2 text-xs font-bold text-teal-900 hover:bg-teal-50"
+                onClick={handleResumeChartForm}
+              >
+                <Maximize2 className="h-3.5 w-3.5" />
+                ادامه تکمیل
+              </button>
+              <button
+                type="button"
+                className="inline-flex items-center gap-1 rounded-xl border border-teal-200/60 px-3 py-2 text-xs font-bold text-teal-50 hover:bg-teal-800"
+                onClick={() => void handleCloseChartForm()}
+              >
+                <X className="h-3.5 w-3.5" />
+                بستن
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

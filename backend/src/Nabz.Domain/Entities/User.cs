@@ -18,5 +18,8 @@ public class User : EntityBase
     /// <summary>کد کوتاه تخصص برای affinity صف Clinical (مثلاً cardio/gp/gyn)؛ از JWT خوانده نمی‌شود.</summary>
     public string? SpecialtyCode { get; set; }
 
+    /// <summary>ترجیحات UI کاربر (مثلاً fontScale) — JSON سبک؛ بدون ستون جدا برای هر کلید.</summary>
+    public string? UiPrefsJson { get; set; }
+
     public ICollection<UserRoleAssignment> Roles { get; set; } = new List<UserRoleAssignment>();
 }

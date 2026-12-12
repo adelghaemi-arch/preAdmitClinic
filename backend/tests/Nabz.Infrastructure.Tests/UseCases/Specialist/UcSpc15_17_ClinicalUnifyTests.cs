@@ -55,6 +55,21 @@ public sealed class UcSpc15_17_ClinicalUnifyTests
     }
 
     [Fact]
+    [Trait("UC", "UC-SPC-16")]
+    public async Task UC_SPC_16_EnsureOpen_Twice_ReturnsSameOpenVisit()
+    {
+        var h = new ServiceHarness();
+        var clinicId = h.SeedClinic();
+        var (patient, _) = h.SeedPatient(clinicId);
+        var specialistId = Guid.NewGuid();
+        var clinical = h.CreateClinicalFormService();
+        var first = await clinical.EnsureOpenVisitAsync(clinicId, patient.Id, specialistId);
+        var second = await clinical.EnsureOpenVisitAsync(clinicId, patient.Id, specialistId);
+        Assert.Equal(first.Id, second.Id);
+        Assert.Null(second.ClosedAt);
+    }
+
+    [Fact]
     [Trait("UC", "UC-SPC-15")]
     public async Task UC_SPC_15_GetChart_IncludesOpenVisitClinicalSummaries()
     {

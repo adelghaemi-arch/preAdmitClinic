@@ -82,6 +82,7 @@ public class NabzDbContext : DbContext
             e.HasOne(x => x.Person).WithMany().HasForeignKey(x => x.PersonId).OnDelete(DeleteBehavior.Restrict);
             e.HasIndex(x => x.PersonId).IsUnique();
             e.Property(x => x.SpecialtyCode).HasMaxLength(64);
+            e.Property(x => x.UiPrefsJson).HasMaxLength(2000);
         });
 
         modelBuilder.Entity<UserRoleAssignment>(e =>

@@ -117,6 +117,37 @@ public sealed class UcSpc07_13_ClinicalFormsTests
     }
 
     [Fact]
+    [Trait("UC", "UC-SPC-11")]
+    public async Task UC_SPC_11_ClearAnswer_PersistsEmpty_AndBlocksConceptReprefill()
+    {
+        var h = new ServiceHarness();
+        var clinicId = h.SeedClinic();
+        var (patient, _) = h.SeedPatient(clinicId);
+        var specialistId = Guid.NewGuid();
+        var svc = h.CreateClinicalFormService();
+
+        var form = await svc.UpsertDefinitionAsync(clinicId, specialistId, false, null, "f_clear", "Clear", null, "{}", null);
+        await svc.UpsertStructureAsync(form.Id, specialistId, false,
+            [new FormSectionUpsert(null, "S1", "بخش", 1, null)],
+            [new FormItemUpsert(null, "S1", "FIND_PICK", "یافته اصلی", "select", false, 1, null, null, null,
+                """{"snomed":"404684003"}""")]);
+        await svc.PublishAsync(form.Id, specialistId, false);
+
+        var visit = await svc.EnsureOpenVisitAsync(clinicId, patient.Id, specialistId);
+        await svc.SaveResponseAsync(patient.Id, form.Id, visit.Id, specialistId, FormResponseStatus.Draft,
+            [new FormAnswerInput("FIND_PICK", null, "Not performed", null, false)]);
+
+        // پاک‌سازی عمدی باید در پاسخ بماند و concept را هم خالی کند
+        await svc.SaveResponseAsync(patient.Id, form.Id, visit.Id, specialistId, FormResponseStatus.Draft,
+            [new FormAnswerInput("FIND_PICK", null, null, null, false)]);
+
+        var hydrate = await svc.HydrateAsync(form.Id, patient.Id, visit.Id, specialistId);
+        var mine = Assert.Single(hydrate.MyResponse!.Answers, a => a.ItemCode == "FIND_PICK");
+        Assert.True(string.IsNullOrWhiteSpace(mine.ValueRaw));
+        Assert.DoesNotContain(hydrate.PrefillAnswers, a => a.ItemCode == "FIND_PICK" && !string.IsNullOrWhiteSpace(a.ValueRaw));
+    }
+
+    [Fact]
     [Trait("UC", "UC-SPC-12")]
     public async Task UC_SPC_12_PeerResponses_AreReadOnlyFilledSections()
     {

@@ -6,7 +6,16 @@
 
 import type { ApiPatientDto, ClinicalChartSummaryApi, PatientChartApi } from "@/lib/api/patients";
 import { guidToNumericId } from "@/lib/api/roles";
-import type { FormResponse, PatientFullDto, PatientIntakeDocumentGroup } from "@/types/clinic";
+import {
+  extractFamilyHistoryFromResponse,
+  extractSurgeriesFromResponse,
+} from "@/lib/form-engine";
+import type {
+  FormDefinition,
+  FormResponse,
+  PatientFullDto,
+  PatientIntakeDocumentGroup,
+} from "@/types/clinic";
 
 export type { ClinicalChartSummaryApi };
 
@@ -89,13 +98,19 @@ export interface SpecialistChartMerge {
 export function mergeSpecialistChart(
   chart: PatientChartApi,
   formResponse: FormResponse | null,
-  documents: PatientIntakeDocumentGroup[]
+  documents: PatientIntakeDocumentGroup[],
+  formDef?: FormDefinition | null
 ): SpecialistChartMerge {
   const base = mapApiPatientToStub(chart.patient);
   const formStatus = (chart.formStatus ?? "").toLowerCase();
   const intakeCompleted =
     base.intakeCompleted || formStatus === "submitted" || Boolean(formResponse);
   const summaries = chart.clinicalSummaries ?? [];
+  // سوابق خانوادگی / جراحی‌بستری از آیتم‌های مثبت فرم — نه ستون جداگانهٔ بیمار
+  const familyHistory =
+    formDef && formResponse ? extractFamilyHistoryFromResponse(formDef, formResponse) : [];
+  const surgeries =
+    formDef && formResponse ? extractSurgeriesFromResponse(formDef, formResponse) : [];
   return {
     patient: {
       ...base,
@@ -104,6 +119,8 @@ export function mergeSpecialistChart(
       portraitStorageKey: chart.portraitStorageKey ?? null,
       formResponses: formResponse ? [formResponse] : [],
       intakeDocuments: documents,
+      familyHistory,
+      surgeries,
       // روی patient هم می‌ماند تا brief بدون state جدا نشان دهد
       clinicalChartSummaries: summaries,
       openClinicalVisitId: chart.openClinicalVisitId ?? null,

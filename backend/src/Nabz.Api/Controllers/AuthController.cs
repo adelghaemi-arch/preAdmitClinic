@@ -85,6 +85,19 @@ public sealed class AuthController(IAuthService auth, IOptions<AuthOptions> auth
         return me is null ? NotFound() : Ok(me);
     }
 
+    public record UpdateUiPrefsBody(double FontScale);
+
+    /// <summary>UC-PLT-18 — مقیاس فونت UI در پروفایل کاربر جاری.</summary>
+    [Authorize]
+    [HttpPut("me/ui-prefs")]
+    public async Task<IActionResult> UpdateUiPrefs([FromBody] UpdateUiPrefsBody body, CancellationToken ct)
+    {
+        if (User.IsPendingSelection())
+            return Conflict(new { ok = false, error = "ابتدا هویت (کد ملی) را انتخاب کنید." });
+        var me = await auth.UpdateUiPrefsAsync(User.GetUserId(), body.FontScale, ct);
+        return me is null ? NotFound() : Ok(me);
+    }
+
     [Authorize]
     [HttpPost("sessions/revoke")]
     public async Task<IActionResult> Revoke(CancellationToken ct)

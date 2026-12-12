@@ -96,6 +96,14 @@ import {
   mergeSpecialistChart,
 } from "@/lib/specialist-patient-map";
 import { toFaDigits } from "@/lib/persian";
+import { apiGetMe, apiUpdateUiPrefs } from "@/lib/api/auth";
+import {
+  applyUiFontScale,
+  clampFontScale,
+  readCachedFontScale,
+  writeCachedFontScale,
+} from "@/lib/ui-prefs";
+import { UiFontScaleControl } from "@/components/UiFontScaleControl";
 import { OwnerProfileForm } from "@/components/OwnerProfileForm";
 import { usePatientPortraitUrl } from "@/hooks/usePatientPortraitUrl";
 import { ClinicDashboard } from "./ClinicDashboard";
@@ -229,6 +237,14 @@ export function ClinicOrchestratorApp({ initialSnapshot, user: initialUser, init
   const [profileOpen, setProfileOpen] = useState(false);
   const [profileName, setProfileName] = useState(initialUser.fullName);
   const [profileTitle, setProfileTitle] = useState(initialUser.jobTitle);
+  // UC-PLT-18 — مقیاس فونت؛ کش محلی تا پاسخ me/ذخیره
+  const [fontScale, setFontScale] = useState(() => {
+    const cached = readCachedFontScale(initialUser.serverId);
+    const initial = cached ?? 1;
+    applyUiFontScale(initial);
+    return clampFontScale(initial);
+  });
+  const fontScaleSaveTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [listQuery] = useState("");
   const [toast, setToast] = useState<{ text: string; error?: boolean } | null>(null);
   const [recordTip, setRecordTip] = useState<string | null>(null);
@@ -238,6 +254,49 @@ export function ClinicOrchestratorApp({ initialSnapshot, user: initialUser, init
   const lastRecordTipKey = useRef<string | null>(null);
   const snapshotRef = useRef(snapshot);
   snapshotRef.current = snapshot;
+
+  // هم‌تراز مقیاس با پروفایل سرور (و کش per-user)
+  useEffect(() => {
+    const uid = user.serverId;
+    if (!uid) return;
+    let cancelled = false;
+    void (async () => {
+      try {
+        const me = await apiGetMe();
+        if (cancelled) return;
+        const scale = clampFontScale(me.fontScale ?? readCachedFontScale(uid) ?? 1);
+        setFontScale(scale);
+        applyUiFontScale(scale);
+        writeCachedFontScale(uid, scale);
+      } catch {
+        const cached = readCachedFontScale(uid);
+        if (cached != null) {
+          setFontScale(cached);
+          applyUiFontScale(cached);
+        }
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [user.serverId]);
+
+  const commitFontScale = useCallback(
+    (raw: number) => {
+      const next = clampFontScale(raw);
+      setFontScale(next);
+      applyUiFontScale(next);
+      const uid = user.serverId;
+      if (uid) writeCachedFontScale(uid, next);
+      if (fontScaleSaveTimer.current) clearTimeout(fontScaleSaveTimer.current);
+      fontScaleSaveTimer.current = setTimeout(() => {
+        void apiUpdateUiPrefs(next).catch(() => {
+          /* آفلاین/خطا — کش محلی مانده */
+        });
+      }, 400);
+    },
+    [user.serverId]
+  );
 
   // HomePage قبلاً loadWorkspaceSnapshot کرده؛ دوباره کامل hydrate نکن (جلوگیری از ۲× fraud/GPS)
   useEffect(() => {
@@ -1991,7 +2050,14 @@ export function ClinicOrchestratorApp({ initialSnapshot, user: initialUser, init
           // نبود مدرک نباید باز شدن chart را بشکند
           documents = [];
         }
-        const merged = mergeSpecialistChart(chart, formResponse, documents);
+        // تعریف فرم از snapshot تا سوابق خانوادگی از پاسخ استخراج شود
+        const formDef =
+          (formId && snapshotRef.current.forms?.find((f) => f.id === formId)) ||
+          (formResponse?.formCode
+            ? snapshotRef.current.forms?.find((f) => f.code === formResponse.formCode)
+            : null) ||
+          null;
+        const merged = mergeSpecialistChart(chart, formResponse, documents, formDef);
         const patientDto = merged.patient;
         setSnapshot((prev) => {
           const others = prev.patients.filter(
@@ -2166,7 +2232,21 @@ export function ClinicOrchestratorApp({ initialSnapshot, user: initialUser, init
       );
     }
     if (role === "specialist") {
-      return <SpecialistProfile key="home-waiting" snapshot={snapshot} initialPatientId={activeId || undefined} onSwitchToPatientMobile={openPatient} onAction={act} busy={busy} initialSection="waiting" embedded sessionUserId={user.id} />;
+      return (
+        <SpecialistProfile
+          key="home-waiting"
+          snapshot={snapshot}
+          initialPatientId={activeId || undefined}
+          onSwitchToPatientMobile={openPatient}
+          onAction={act}
+          busy={busy}
+          initialSection="waiting"
+          embedded
+          sessionUserId={user.id}
+          onSelectPatient={(id) => navigate("dashboard", id)}
+          actorFullName={user.fullName}
+        />
+      );
     }
     if (role === "supervisor") {
       return (
@@ -2296,6 +2376,8 @@ export function ClinicOrchestratorApp({ initialSnapshot, user: initialUser, init
           </div>
           <div className="flex shrink-0 items-center gap-3">
             <div className="hidden text-[10px] text-slate-400 2xl:block">{date}</div>
+            {/* UC-PLT-18 — پاپ‌آپ ثابت + اسلایدر تا ۲۰۰٪؛ خود کنترل مقیاس نمی‌شود */}
+            <UiFontScaleControl value={fontScale} onChange={commitFontScale} />
             <div className="popover-container relative">
               <button
                 onClick={() => {
@@ -2377,7 +2459,7 @@ export function ClinicOrchestratorApp({ initialSnapshot, user: initialUser, init
           </div>
         </header>
 
-        <main className="mx-auto max-w-[1700px] px-4 pt-6 pb-24 md:px-6 lg:px-8 lg:pt-7 lg:pb-8">
+        <main className="app-main-scale mx-auto max-w-[1700px] px-4 pt-6 pb-24 md:px-6 lg:px-8 lg:pt-7 lg:pb-8">
           {current !== "dashboard" && (
             <div className="mb-6">
               <div className="mb-2 flex items-center gap-1.5 text-[10px] text-slate-400">
@@ -2440,6 +2522,12 @@ export function ClinicOrchestratorApp({ initialSnapshot, user: initialUser, init
                   ""
                 }
                 patient={activePatient}
+                actorFullName={user.fullName}
+                clinicName={
+                  snapshot.platform.clinics.find((c) => c.isCurrentTenant)?.name ??
+                  snapshot.platform.clinics[0]?.name ??
+                  ""
+                }
               />
             ) : (
               <div className="space-y-4">

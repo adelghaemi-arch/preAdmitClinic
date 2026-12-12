@@ -13442,7 +13442,7 @@
           "helpText": "",
           "notesPolicy": "optional",
           "prefillFromPatient": "fullName",
-          "readOnlyIfPrefill": false,
+          "readOnlyIfPrefill": true,
           "selectOptions": null,
           "coding": {
             "snomed": [
@@ -14110,7 +14110,7 @@
           "helpText": "",
           "notesPolicy": "optional",
           "prefillFromPatient": "fullName",
-          "readOnlyIfPrefill": false,
+          "readOnlyIfPrefill": true,
           "selectOptions": null,
           "coding": {
             "snomed": [
@@ -14718,7 +14718,7 @@
           "helpText": "",
           "notesPolicy": "optional",
           "prefillFromPatient": "fullName",
-          "readOnlyIfPrefill": false,
+          "readOnlyIfPrefill": true,
           "selectOptions": null,
           "coding": {
             "snomed": [

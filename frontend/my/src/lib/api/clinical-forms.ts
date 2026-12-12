@@ -234,6 +234,25 @@ export async function fetchCurrentClinicalVisit(
   }
 }
 
+/**
+ * ویزیت باز را برمی‌گرداند؛ اگر نبود Ensure می‌زند.
+ * در مسابقهٔ دو POST هم‌زمان، پس از خطا دوباره current را می‌خواند (UC-SPC-09/16).
+ */
+export async function resolveOpenClinicalVisit(
+  clinicId: string,
+  patientId: string
+): Promise<ClinicalVisitApi> {
+  const existing = await fetchCurrentClinicalVisit(clinicId, patientId);
+  if (existing) return existing;
+  try {
+    return await ensureClinicalVisit(clinicId, patientId);
+  } catch (e) {
+    const raced = await fetchCurrentClinicalVisit(clinicId, patientId);
+    if (raced) return raced;
+    throw e;
+  }
+}
+
 /** UC-SPC-16 — بستن جلسه؛ ویزیت جدید فقط با ensure دستی */
 export async function closeClinicalVisit(visitId: string): Promise<ClinicalVisitApi> {
   return apiFetch<ClinicalVisitApi>(`/api/clinical-forms/visits/${encodeURIComponent(visitId)}/close`, {

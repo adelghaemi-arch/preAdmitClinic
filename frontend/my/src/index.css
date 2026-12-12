@@ -21,10 +21,17 @@
 
 @layer base {
   html {
+    /* مقیاس فقط روی محتوای main — هدر/کنترل فونت ثابت می‌ماند تا درگ نپرد */
+    --nabz-ui-scale: 1;
+    font-size: 16px;
     font-family: var(--font-sans);
     direction: rtl;
     text-align: right;
     scroll-behavior: smooth;
+  }
+  /* UC-PLT-18 — محتوای اصلی با rem مقیاس‌پذیر */
+  main.app-main-scale {
+    font-size: calc(16px * var(--nabz-ui-scale, 1));
   }
   body {
     font-family: inherit;

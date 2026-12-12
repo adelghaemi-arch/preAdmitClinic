@@ -121,6 +121,7 @@ flowchart LR
 | TC-SPC-15 | UC-SPC-15 | specialist | visit باز + پاسخ draft/submit | باز کردن chart بیمار | `clinicalSummaries` و `openClinicalVisitId` در پاسخ chart | |
 | TC-SPC-16 | UC-SPC-16 | specialist | visit باز | اتمام ویزیت از clinical-forms؛ تلاش Save بعد از close | ClosedAt ست؛ Save رد؛ شروع ویزیت جدید visit جدا | |
 | TC-SPC-17 | UC-SPC-17 | specialist | — | nav مطب؛ باز کردن alias notes/complete | فقط dashboard + clinical-forms + records؛ هدایت به hub فرم بالینی | |
+| TC-SPC-21 | UC-SPC-21 | specialist | بیمار با visit باز + فرم در صف | پرونده → تکمیل فرم → پر کردن → مینیمایز → دیدن intake/گزارش → ادامه → ارسال | Draft قبل از مینیمایز؛ داک پایین پیدا؛ ادامه hydrate؛ پس از submit پنل بسته | |
 
 ---
 
@@ -193,6 +194,7 @@ flowchart LR
 | TC-PLT-12 | UC-PLT-12 | platform | — | سلامت فنی UI | صفحه بدون خطا لود می‌شود | |
 | TC-PLT-13 | UC-PLT-13 | platform | `09133752696` + OTP | ریست فکتوری از تنظیمات | DB+uploads پاک؛ seed؛ ادمین کل دوباره لاگین؛ یک‌بار DROP قبل از اولین بیلد اسکواش | |
 | TC-PLT-17 | UC-PLT-17 | platform | کاربر غیر Platform | تکرار مصنوعی همان API تا hard؛ بررسی فهرست و تعلیق | حساب معلق؛ ردیف در api-abuse؛ SMS فقط اگر FixedOtp خالی و قالب ست باشد | |
+| TC-PLT-18 | UC-PLT-18 | هر نقش لاگین | هدر اپ | الف+ / الف−؛ رفرش صفحه | مقیاس می‌ماند؛ `fontScale` در me | |
 
 ---
 

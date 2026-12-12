@@ -72,6 +72,7 @@
 | UC-SPC-15…17 | UT-BE-SPC-15/16 | UT-FE-SPC-17 | SMK-API-SPC-16 | chart summaries؛ close visit؛ nav clinical-forms | `…/Specialist/UcSpc15_17_ClinicalUnifyTests.cs` | `frontend/my/src/lib/__tests__/uc-spc.test.ts` |
 | UC-SPC-18 / UC-ADM-30 | UT-BE-SPC-18 | UT-FE-SPC-18 | — | seed ویزیت Clinical؛ resolve آرایه CodingJson؛ visibility جنس | `…/Specialist/UcSpc18_VisitClinicalCatalogTests.cs` | `frontend/my/src/lib/__tests__/uc-spc-18.visit-clinical-catalog.test.ts` |
 | UC-SPC-19/20 · UC-ADM-31 | UT-BE-SPC-19/20 | UT-FE-SPC-20 | — | override IncludeAudienceHidden؛ صف specialtyMatch؛ تگ seed | `…/Specialist/UcSpc19_20_OverrideAndSpecialtyTests.cs` | `frontend/my/src/lib/__tests__/uc-spc-19-20.clinical-ux.test.ts` |
+| UC-SPC-21 | — | UT-FE-SPC-21 | — | idle/expanded/minimized؛ flush قبل از minimize؛ شکست flush → عدم collapse؛ داک؛ تعویض بیمار | — (draft سرور همان UC-SPC-10) | `frontend/my/src/lib/__tests__/uc-spc-21.chart-form-minimize.test.ts` |
 | UC-ADM-32/33/34/35 | UT-BE-ADM-32 | UT-FE-ADM-32 | — | کاتالوگ بیمه؛ staging بیمار (موبایل/جنسیت اختیاری)؛ Apply با گیت تکمیل؛ یکتایی ExternalId | `…/Admin/UcAdm32_34_HisInsuranceTests.cs` | `frontend/my/src/lib/__tests__/uc-adm-32.his-insurance.test.ts` |
 | UC-SPC-14 (clinical src) | UT-BE-SPC-14-clin | UT-FE-SPC-14-src | SMK-API-SPC-14 | clinical_form_responses + Admin skip + empty visit | `…/Specialist/UcSpc14_ReportExecutionTests.cs` | `frontend/my/src/features/report-builder` / `uc-spc.test.ts` |
 | UC-SPC-14 | UT-BE-SPC-14 | UT-FE-SPC-14 | SMK-API-SPC-14 | اجرای گزارش قالبی؛ Draft رد؛ Admin skip؛ stub؛ چاپ در مودال | `…/Specialist/UcSpc14_ReportExecutionTests.cs` · `…/Smoke/ReportExecutionSmokeTests.cs` | `frontend/my/src/lib/__tests__/uc-spc-14-report-execution.test.ts` |
@@ -156,6 +157,7 @@
 | UC-PLT-15 | UT-BE-PLT-15 | UT-FE-PLT-15 | SMK-API-PLT-15 | FixedOtp+1؛ **3a** پایه خام رد؛ اولویت روی Patient هم‌شماره | `…/Platform/UcPlt15_PlatformAuthOtpTests.cs` | `frontend/my/src/lib/__tests__/uc-plt.test.ts` |
 | UC-PLT-16 | UT-BE-PLT-16 | UT-FE-PLT-16 | — | قالب پیامک گروهی | `…/Platform/` (در صورت وجود) | `frontend/my/src/lib/__tests__/uc-plt.test.ts` |
 | UC-PLT-17 | UT-BE-PLT-17 | UT-FE-PLT-17 | SMK-API-PLT-17 | soft ۴۲۹؛ hard تعلیق+SMS؛ Platform معاف؛ FixedOtp بدون SMS؛ burst مشروع بدون hard | `…/Platform/UcPlt17_ApiAbuseGuardTests.cs` | `frontend/my/src/lib/__tests__/uc-plt.test.ts` |
+| UC-PLT-18 | UT-BE-PLT-18 | UT-FE-PLT-18 | — | clamp گام‌ها؛ Persist fontScale در UiPrefsJson | `…/Platform/UcPlt18_UiPrefsTests.cs` | `frontend/my/src/lib/__tests__/uc-plt-18-ui-prefs.test.ts` |
 
 **Smoke مشترک Platform:** `backend/tests/Nabz.Api.Tests/Smoke/AuthOtpSmokeTests.cs` — `PlatformAdmin_Login_HasPlatformRole` (ورود `09133752696` با FixedOtp+1 + `GET /api/auth/me`؛ هم‌تراز TC-AUTH-06 / UC-PLT-15)
 

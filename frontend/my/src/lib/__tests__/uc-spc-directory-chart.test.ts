@@ -10,7 +10,11 @@ import {
   mapApiPatientToDirectoryRow,
   mergeSpecialistChart,
 } from "@/lib/specialist-patient-map";
-import { answersBySection } from "@/lib/form-engine";
+import {
+  answersBySection,
+  extractFamilyHistoryFromResponse,
+  extractSurgeriesFromResponse,
+} from "@/lib/form-engine";
 import { minimalPatient } from "./test-fixtures";
 import type { FormDefinition, FormItemDefinition, FormResponse, FormTargetAudience } from "@/types/clinic";
 import type { ApiPatientDto, PatientChartApi } from "@/lib/api/patients";
@@ -128,6 +132,134 @@ describe("UC-SPC-05", () => {
     expect(isClinicalPriorityAnswer({ isRedFlag: false, isSpecial: true, hasNotes: false })).toBe(true);
     expect(isClinicalPriorityAnswer({ isRedFlag: false, isSpecial: false, hasNotes: true })).toBe(true);
     expect(isClinicalPriorityAnswer({ isRedFlag: false, isSpecial: false, hasNotes: false })).toBe(false);
+  });
+
+  it("extractFamilyHistoryFromResponse: فقط پاسخ بلهٔ family_hx", () => {
+    const form: FormDefinition = {
+      id: "f",
+      code: "F",
+      title: "تست",
+      version: 1,
+      status: "published",
+      sortOrder: 1,
+      warningText: "",
+      targetAudience: audience,
+      sections: [
+        { id: "sec-1", formId: "f", code: "s1", title: "خانواده", sortOrder: 1, timeWindowHint: "", guideText: "" },
+      ],
+      items: [
+        item({
+          id: "i1",
+          code: "CA_M_Q12",
+          labelFa: "آیا در خانواده شما سابقه سرطان پروستات وجود دارد؟",
+          coding: {
+            snomed: [],
+            loinc: [],
+            icd10: [],
+            umls: [],
+            conceptKind: "family",
+            aiTags: ["family_hx"],
+            redFlagOnYes: false,
+          },
+        }),
+        item({
+          id: "i2",
+          code: "other",
+          labelFa: "سرفه؟",
+          sortOrder: 2,
+          required: false,
+        }),
+      ],
+    };
+    const response = {
+      id: "r",
+      patientId: 1,
+      formId: "f",
+      formCode: "F",
+      formVersion: 1,
+      formVersionId: "f",
+      status: "submitted" as const,
+      startedAt: "2026-01-01T00:00:00Z",
+      updatedAt: "2026-01-01T00:00:00Z",
+      completedAt: "2026-01-01T00:00:00Z",
+      answers: [
+        { itemCode: "CA_M_Q12", valueCode: "yes" as const, valueRaw: "", notes: "پدر", skippedByRule: false },
+        { itemCode: "other", valueCode: "yes" as const, valueRaw: "", notes: "", skippedByRule: false },
+      ],
+      context: { gender: "مرد", age: 40, maritalStatus: "" },
+    };
+    const rows = extractFamilyHistoryFromResponse(form, response);
+    expect(rows).toHaveLength(1);
+    expect(rows[0]?.condition).toContain("سرطان پروستات");
+    expect(rows[0]?.relation).toBe("پدر");
+  });
+
+  it("extractSurgeriesFromResponse: پیوند/پرتو و بله؛ غیرمرتبط نه", () => {
+    const form: FormDefinition = {
+      id: "f",
+      code: "F",
+      title: "تست",
+      version: 1,
+      status: "published",
+      sortOrder: 1,
+      warningText: "",
+      targetAudience: audience,
+      sections: [
+        { id: "sec-1", formId: "f", code: "s1", title: "سابقه", sortOrder: 1, timeWindowHint: "", guideText: "" },
+      ],
+      items: [
+        item({
+          id: "i1",
+          code: "Q_TX",
+          labelFa: "آیا پیوند عضو داشته‌اید یا داروهای سرکوب‌کننده ایمنی مصرف می‌کنید؟",
+          coding: {
+            snomed: [],
+            loinc: [],
+            icd10: [],
+            umls: [],
+            conceptKind: "history",
+            aiTags: [],
+            redFlagOnYes: false,
+          },
+        }),
+        item({
+          id: "i2",
+          code: "Q_DM",
+          labelFa: "آیا دیابت نوع ۲ دارید؟",
+          sortOrder: 2,
+          coding: {
+            snomed: [],
+            loinc: [],
+            icd10: [],
+            umls: [],
+            conceptKind: "history",
+            aiTags: [],
+            redFlagOnYes: false,
+          },
+        }),
+      ],
+    };
+    const response = {
+      id: "r",
+      patientId: 1,
+      formId: "f",
+      formCode: "F",
+      formVersion: 1,
+      formVersionId: "f",
+      status: "submitted" as const,
+      startedAt: "2026-01-01T00:00:00Z",
+      updatedAt: "2026-01-01T00:00:00Z",
+      completedAt: "2026-01-01T00:00:00Z",
+      answers: [
+        { itemCode: "Q_TX", valueCode: "yes" as const, valueRaw: "", notes: "کلیه ۱۳۹۸", skippedByRule: false },
+        { itemCode: "Q_DM", valueCode: "yes" as const, valueRaw: "", notes: "", skippedByRule: false },
+      ],
+      context: { gender: "مرد", age: 40, maritalStatus: "" },
+    };
+    const rows = extractSurgeriesFromResponse(form, response);
+    expect(rows).toHaveLength(1);
+    expect(rows[0]?.type).toMatch(/پیوند/);
+    expect(rows[0]?.notes).toContain("کلیه");
   });
 
   it("answersBySection flags فقط موارد خاص را نگه می‌دارد", () => {

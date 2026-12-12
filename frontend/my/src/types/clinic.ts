@@ -111,6 +111,7 @@ export type PatientIntakeDocument = PatientIntakeDocumentGroup;
 export type FormInputType =
   | "yn_unk"
   | "text"
+  | "textarea"
   | "number"
   | "date"
   | "select"

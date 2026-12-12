@@ -30,7 +30,9 @@ public record AuthMeDto(
     IReadOnlyList<AppRole> Roles,
     Guid? ClinicId,
     Guid? ContractId,
-    bool IsActive);
+    bool IsActive,
+    /// <summary>مقیاس فونت UI (۰٫۹…۱٫۴)؛ پیش‌فرض ۱.</summary>
+    double FontScale = 1.0);
 
 public interface IAuthService
 {
@@ -43,6 +45,8 @@ public interface IAuthService
     Task<OtpVerifyResult> SelectIdentityAsync(Guid sessionId, string nationalId, CancellationToken ct = default);
     Task<AuthSessionPrincipal?> ValidateTokenAsync(string rawToken, CancellationToken ct = default);
     Task<AuthMeDto?> GetMeAsync(Guid userId, CancellationToken ct = default);
+    /// <summary>UC-PLT-18 — ذخیره مقیاس فونت در UiPrefsJson پروفایل کاربر جاری.</summary>
+    Task<AuthMeDto?> UpdateUiPrefsAsync(Guid userId, double fontScale, CancellationToken ct = default);
     Task<bool> RevokeSessionAsync(Guid sessionId, Guid actingUserId, bool allowOtherUsers, CancellationToken ct = default);
     Task<int> RevokeOtherSessionsAsync(Guid userId, Guid keepSessionId, CancellationToken ct = default);
     Task<int> RevokeAllUserSessionsAsync(Guid userId, CancellationToken ct = default);

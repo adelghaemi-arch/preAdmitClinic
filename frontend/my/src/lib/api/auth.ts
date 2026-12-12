@@ -18,6 +18,8 @@ export interface AuthMeDto {
   clinicId: string | null;
   contractId: string | null;
   isActive: boolean;
+  /** UC-PLT-18 — مقیاس فونت UI (۰٫۹…۱٫۴) */
+  fontScale?: number;
 }
 
 export interface OtpModeResponse {
@@ -92,6 +94,14 @@ export async function apiSelectIdentity(nationalId: string): Promise<OtpVerifyRe
 
 export async function apiGetMe(): Promise<AuthMeDto> {
   return apiFetch<AuthMeDto>("/api/auth/me");
+}
+
+/** UC-PLT-18 — ذخیره مقیاس فونت در پروفایل کاربر جاری */
+export async function apiUpdateUiPrefs(fontScale: number): Promise<AuthMeDto> {
+  return apiFetch<AuthMeDto>("/api/auth/me/ui-prefs", {
+    method: "PUT",
+    body: { fontScale },
+  });
 }
 
 /** Logout بهترین‌تلاش: پس از wipe (ریست فکتوری) یا انقضای توکن، revoke ممکن است ۴۰۱ بدهد. */

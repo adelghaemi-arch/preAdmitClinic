@@ -5,6 +5,7 @@
  */
 
 using System.Security.Cryptography;
+using System.Text.Json;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using Nabz.Application.Abstractions;
@@ -241,6 +242,24 @@ public sealed class AuthService(
         if (userId == Guid.Empty) return null;
         var user = await users.GetByIdAsync(userId, ct);
         if (user is null) return null;
+        return await MapMeAsync(user, ct);
+    }
+
+    public async Task<AuthMeDto?> UpdateUiPrefsAsync(Guid userId, double fontScale, CancellationToken ct = default)
+    {
+        if (userId == Guid.Empty) return null;
+        var user = await users.GetByIdAsync(userId, ct);
+        if (user is null) return null;
+
+        var scale = ClampFontScale(fontScale);
+        user.UiPrefsJson = JsonSerializer.Serialize(new { fontScale = scale });
+        user.UpdatedAt = DateTime.UtcNow;
+        await uow.SaveChangesAsync(ct);
+        return await MapMeAsync(user, ct);
+    }
+
+    private async Task<AuthMeDto> MapMeAsync(User user, CancellationToken ct)
+    {
         var p = user.Person;
         var roleRows = await users.ListRolesAsync(user.Id, ct);
         var roles = roleRows.Select(r => r.Role).Distinct().ToList();
@@ -255,7 +274,37 @@ public sealed class AuthService(
             roles,
             clinic?.Id,
             contractId,
-            user.IsActive);
+            user.IsActive,
+            ReadFontScale(user.UiPrefsJson));
+    }
+
+    // بازهٔ پیوسته ۹۰٪…۲۰۰٪ با گام ۰٫۰۵
+    private const double FontScaleMin = 0.9;
+    private const double FontScaleMax = 2.0;
+    private const double FontScaleStep = 0.05;
+
+    public static double ClampFontScale(double raw)
+    {
+        if (double.IsNaN(raw) || double.IsInfinity(raw)) return 1.0;
+        var stepped = Math.Round(raw / FontScaleStep) * FontScaleStep;
+        var clamped = Math.Clamp(stepped, FontScaleMin, FontScaleMax);
+        return Math.Round(clamped, 2);
+    }
+
+    internal static double ReadFontScale(string? json)
+    {
+        if (string.IsNullOrWhiteSpace(json)) return 1.0;
+        try
+        {
+            using var doc = JsonDocument.Parse(json);
+            if (doc.RootElement.TryGetProperty("fontScale", out var prop) && prop.TryGetDouble(out var v))
+                return ClampFontScale(v);
+        }
+        catch (JsonException)
+        {
+            // JSON خراب → پیش‌فرض
+        }
+        return 1.0;
     }
 
     public async Task<bool> RevokeSessionAsync(Guid sessionId, Guid actingUserId, bool allowOtherUsers, CancellationToken ct = default)
