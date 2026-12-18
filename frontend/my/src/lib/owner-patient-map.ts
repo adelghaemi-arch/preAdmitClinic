@@ -27,7 +27,7 @@ export function mapOwnerSnapshotToPatient(snap: OwnerIntakeSnapshotApi): Patient
   return {
     id: guidToNumericId(p.id),
     serverId: p.id,
-    qrToken: "",
+    qrToken: p.qrToken ?? "",
     fullName: p.fullName || `${p.firstName} ${p.lastName}`.trim(),
     firstName: p.firstName,
     lastName: p.lastName,

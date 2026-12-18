@@ -1,6 +1,6 @@
 ﻿/*
  File: frontend/my/src/components/ClinicOrchestratorApp.tsx
- Description: ارکستراتور کلینیک — نشست پیش‌پذیرش Owner، آواتار پرترهٔ بیضی در تاپ‌بار
+ Description: ارکستراتور کلینیک؛ اکشن‌های HIS (LIST_HIS_RECONCILIATION / APPLY Enrich)
  Parent Dependencies: lib/api/*, CorporateContractsHub, workspace, owner-intake-gate, usePatientPortraitUrl
  */
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
@@ -80,6 +80,7 @@ import {
   isValidIranMobile,
   isValidIranNationalId,
   normalizeMobile,
+  splitPersonName,
 } from "@/lib/person-identity";
 import { mapOwnerSnapshotToPatient, selfLinkForOwner } from "@/lib/owner-patient-map";
 import {
@@ -89,11 +90,14 @@ import {
   postPatientPortrait,
   searchPatients,
   uploadFileBlob,
+  type ClinicalChartSummaryApi,
 } from "@/lib/api/patients";
-import { fetchSpecialistFormResponse } from "@/lib/api/forms";
+import { fetchSpecialistFormResponse, mapApiFormStructure, type ApiFormStructure } from "@/lib/api/forms";
 import {
   mapApiPatientToDirectoryRow,
+  mapDirectoryRowToStub,
   mergeSpecialistChart,
+  type SpecialistDirectoryRow,
 } from "@/lib/specialist-patient-map";
 import { toFaDigits } from "@/lib/persian";
 import { apiGetMe, apiUpdateUiPrefs } from "@/lib/api/auth";
@@ -114,11 +118,11 @@ import { PatientPrivacySettings } from "./PatientPrivacySettings";
 import { CycleReport } from "./CycleReport";
 import { PatientRegistry } from "./PatientRegistry";
 import { PatientWorkspace } from "./PatientWorkspace";
+import { canEditClinicPatientProfile } from "@/lib/patient-profile-gates";
 import { PatientMobileProfile } from "./PatientMobileProfile";
 import { ReceptionProfile } from "./ReceptionProfile";
 import { SpecialistProfile } from "./SpecialistProfile";
 import { ClinicalFormWorkspace } from "./ClinicalFormWorkspace";
-import { ClinicalFormsBuilder } from "./ClinicalFormsBuilder";
 import { ParaclinicProfile } from "./ParaclinicProfile";
 import { AdminProfile } from "./AdminProfile";
 import { CorporateContractsHub } from "./CorporateContractsHub";
@@ -165,6 +169,7 @@ import { allowedRolesFor, writeStoredRole } from "@/lib/viewer";
 import { configureOsmFromSettings } from "@/lib/osm-routing";
 import { stopOwnerGpsWatch } from "@/lib/owner-gps-watch";
 import { normalizePersianLetters } from "@/lib/persian";
+import { specialtyLabel } from "@/lib/specialty";
 
 interface Props {
   initialSnapshot: ClinicSnapshot;
@@ -235,7 +240,14 @@ export function ClinicOrchestratorApp({ initialSnapshot, user: initialUser, init
   const [mobileMenu, setMobileMenu] = useState(false);
   const [helpOpen, setHelpOpen] = useState(false);
   const [profileOpen, setProfileOpen] = useState(false);
-  const [profileName, setProfileName] = useState(initialUser.fullName);
+  const [profileFirstName, setProfileFirstName] = useState(() => {
+    if (initialUser.firstName?.trim()) return initialUser.firstName.trim();
+    return splitPersonName(initialUser.fullName).firstName;
+  });
+  const [profileLastName, setProfileLastName] = useState(() => {
+    if (initialUser.lastName?.trim()) return initialUser.lastName.trim();
+    return splitPersonName(initialUser.fullName).lastName;
+  });
   const [profileTitle, setProfileTitle] = useState(initialUser.jobTitle);
   // UC-PLT-18 — مقیاس فونت؛ کش محلی تا پاسخ me/ذخیره
   const [fontScale, setFontScale] = useState(() => {
@@ -254,6 +266,8 @@ export function ClinicOrchestratorApp({ initialSnapshot, user: initialUser, init
   const lastRecordTipKey = useRef<string | null>(null);
   const snapshotRef = useRef(snapshot);
   snapshotRef.current = snapshot;
+  const userRef = useRef(user);
+  userRef.current = user;
 
   // هم‌تراز مقیاس با پروفایل سرور (و کش per-user)
   useEffect(() => {
@@ -302,30 +316,84 @@ export function ClinicOrchestratorApp({ initialSnapshot, user: initialUser, init
   useEffect(() => {
     if (hydrated.current) return;
     hydrated.current = true;
-    if (initialRole !== "owner" && role !== "owner") return;
     void (async () => {
-      try {
-        const ownerSnap = await fetchOwnerIntakeSnapshot();
-        const mapped = mapOwnerSnapshotToPatient(ownerSnap);
-        // مدارک پیش‌پذیرش جدا از snapshot؛ برای ادامه بعد از رفرش
-        if (mapped.serverId) {
-          try {
-            mapped.intakeDocuments = await fetchMappedIntakeDocuments(mapped.serverId);
-          } catch {
-            mapped.intakeDocuments = [];
+      const {
+        fetchMyCompanionLinks,
+        mapApiCompanionLink,
+        patientStubFromCompanionLink,
+      } = await import("@/lib/api/companion-links");
+
+      let ownerMapped: ReturnType<typeof mapOwnerSnapshotToPatient> | null = null;
+      if (initialRole === "owner" || role === "owner") {
+        try {
+          const ownerSnap = await fetchOwnerIntakeSnapshot();
+          ownerMapped = mapOwnerSnapshotToPatient(ownerSnap);
+          if (ownerMapped.serverId) {
+            try {
+              ownerMapped.intakeDocuments = await fetchMappedIntakeDocuments(ownerMapped.serverId);
+            } catch {
+              ownerMapped.intakeDocuments = [];
+            }
           }
+        } catch {
+          /* Owner بدون پرونده هنوز */
         }
-        const link = selfLinkForOwner(user.id, mapped.id);
-        const base = snapshotRef.current;
-        setSnapshot({
-          ...base,
-          patients: [mapped],
-          links: [link, ...base.links.filter((l) => l.patientId !== mapped.id)],
-        });
-        setSelectedPatientId(mapped.id);
-      } catch {
-        /* Owner بدون پرونده هنوز */
       }
+
+      let apiLinks: Awaited<ReturnType<typeof fetchMyCompanionLinks>> = [];
+      if (COMPANION_FEATURE_ENABLED) {
+        try {
+          apiLinks = await fetchMyCompanionLinks();
+        } catch {
+          apiLinks = [];
+        }
+      }
+
+      const base = snapshotRef.current;
+      const uid = user.id;
+      const fromApi = apiLinks.map((r) => mapApiCompanionLink(r, uid));
+      const stubs = apiLinks.map(patientStubFromCompanionLink);
+      const selfLink = ownerMapped ? selfLinkForOwner(uid, ownerMapped.id) : null;
+
+      const byServer = new Map<string, (typeof stubs)[0]>();
+      if (ownerMapped?.serverId) byServer.set(ownerMapped.serverId, ownerMapped);
+      for (const stub of stubs) {
+        if (stub.serverId && !byServer.has(stub.serverId)) byServer.set(stub.serverId, stub);
+      }
+
+      // لینک self سنتزشده + لینک‌های سرور (بدون تکراری patientId)
+      const links = [
+        ...(selfLink ? [selfLink] : []),
+        ...fromApi.filter((l) => !selfLink || l.patientId !== selfLink.patientId),
+      ];
+
+      // Owner/همراه: فقط پرونده‌های لینک‌شده. پذیرش/ادمین: patients از workspace را پاک نکن.
+      const ownerOrCompanionPatients = [...byServer.values()];
+      const keepStaffPatients =
+        initialRole !== "owner" &&
+        role !== "owner" &&
+        initialRole !== "patient" &&
+        role !== "patient";
+      const nextPatients = keepStaffPatients
+        ? (() => {
+            const merged = new Map<string | number, (typeof base.patients)[0]>();
+            for (const p of base.patients) {
+              merged.set(p.serverId || p.id, p);
+            }
+            for (const p of ownerOrCompanionPatients) {
+              merged.set(p.serverId || p.id, p);
+            }
+            return [...merged.values()];
+          })()
+        : ownerOrCompanionPatients;
+
+      setSnapshot({
+        ...base,
+        patients: nextPatients,
+        links,
+      });
+      if (ownerMapped) setSelectedPatientId(ownerMapped.id);
+      else if (stubs[0]) setSelectedPatientId(stubs[0].id);
     })();
   }, []);
 
@@ -360,7 +428,26 @@ export function ClinicOrchestratorApp({ initialSnapshot, user: initialUser, init
   const current: AppPage = resolveGatedPage(requestedPage, gateArgs);
   const isSelf = role === "owner";
   const canManage = (patientId: number) => snapshot.links.find((l) => l.patientId === patientId && l.userId === user.id)?.permission !== "follow";
-  const unread = snapshot.patients.flatMap((p) => p.alerts.filter((a) => !a.isRead).map((a) => ({ ...a, patient: p.fullName })));
+  const patientUnread = snapshot.patients.flatMap((p) =>
+    p.alerts.filter((a) => !a.isRead).map((a) => ({
+      key: `p-${a.id}`,
+      patient: p.fullName,
+      message: a.message,
+      patientId: a.patientId as number | null,
+      staffNoticeId: null as string | null,
+    })),
+  );
+  // UC-ADM-48 / UC-PLT-19 — اعلان داخلی خلاصه پیش‌پذیرش غایب برای ادمین کلینیک / ادمین کل
+  const staffUnread = (snapshot.staffNotices ?? [])
+    .filter((n) => !n.acknowledged)
+    .map((n) => ({
+      key: `s-${n.id}`,
+      patient: n.title,
+      message: n.body,
+      patientId: null as number | null,
+      staffNoticeId: n.id as string | null,
+    }));
+  const unread = [...staffUnread, ...patientUnread];
   const date = new Intl.DateTimeFormat("fa-IR", { weekday: "long", day: "numeric", month: "long", timeZone: "Asia/Tehran" }).format(new Date(snapshot.serverTime));
   const companionTab = current === "companion-intake" ? "intake" : current === "companion-map" ? "wayfinding" : "emr";
   // روی پیش‌پذیرش مسیر/هیرو نباشد؛ با preAdmitOpen تب‌های دیگر هم قفل می‌مانند
@@ -503,8 +590,10 @@ export function ClinicOrchestratorApp({ initialSnapshot, user: initialUser, init
         "SYNC_HIS_INSURANCES",
         "LINK_CONTRACT_HIS_INSURANCE",
         "SYNC_CONTRACT_MEMBERS_FROM_HIS_INSURANCE",
-        "LIST_HIS_PATIENTS",
+        "LIST_HIS_RECONCILIATION",
         "APPLY_HIS_PATIENTS",
+        "SYNC_HIS_RECEPTIONS",
+        "LIST_HIS_RECEPTIONS",
         "SET_CONTRACT_STATUS",
         "IMPORT_CONTRACT_MEMBERS",
         "UPDATE_CONTRACT_SUPERVISOR",
@@ -512,6 +601,12 @@ export function ClinicOrchestratorApp({ initialSnapshot, user: initialUser, init
         "DELETE_CONTRACT_MEMBER",
         "OVERRIDE_MEMBER_PATHWAY",
         "ADMIT_CONTRACT_MEMBER_TO_CLINIC",
+        "PIN_MEMBER_DATE",
+        "UPSERT_DAY_QUOTA",
+        "REMOVE_DAY_QUOTA",
+        "RUN_DAY_AUTO_SCHEDULE",
+        "AUTO_DISTRIBUTE_ALL_DAY_QUOTAS",
+        "CLEAR_DAY_AUTO_SCHEDULE",
         "SAVE_CONTRACT_PATHWAY_RULES",
         "PREVIEW_PATHWAY_RECHECK",
         "APPLY_PATHWAY_RECHECK",
@@ -577,6 +672,8 @@ export function ClinicOrchestratorApp({ initialSnapshot, user: initialUser, init
         const serverId = String(payload.contractServerId ?? "").trim();
         if (!serverId) throw new Error("شناسه سرور قرارداد یافت نشد؛ صفحه را تازه کنید.");
         const membersRaw = Array.isArray(payload.members) ? payload.members : [];
+        // منبع batch از اکشن (excel|manual)؛ روی هر ردیف به API می‌رود
+        const batchSource = String(payload.source ?? "manual").trim().toLowerCase() === "excel" ? "excel" : "manual";
         const body = membersRaw.map((m) => {
           const row = m as Record<string, unknown>;
           return {
@@ -595,6 +692,7 @@ export function ClinicOrchestratorApp({ initialSnapshot, user: initialUser, init
               ? String(row.scheduledVisitDate).slice(0, 10)
               : null,
             pathwayCodeOrGroup: row.pathwayCodeOrGroup ? String(row.pathwayCodeOrGroup).trim() : null,
+            source: batchSource,
           };
         });
         const result = await apiFetch<{
@@ -794,12 +892,12 @@ export function ClinicOrchestratorApp({ initialSnapshot, user: initialUser, init
           throw new Error(msg);
         }
       }
-      if (action === "LIST_HIS_PATIENTS") {
+      if (action === "LIST_HIS_RECONCILIATION") {
         const serverId = String(payload.contractServerId ?? "").trim();
         if (!serverId) throw new Error("شناسه سرور قرارداد یافت نشد؛ صفحه را تازه کنید.");
-        const { fetchHisPatients } = await import("@/lib/api/contracts");
-        const items = await fetchHisPatients(serverId);
-        return { ok: true, items };
+        const { fetchHisReconciliation } = await import("@/lib/api/contracts");
+        const reconciliation = await fetchHisReconciliation(serverId);
+        return { ok: true, reconciliation };
       }
       if (action === "APPLY_HIS_PATIENTS") {
         const serverId = String(payload.contractServerId ?? "").trim();
@@ -813,10 +911,38 @@ export function ClinicOrchestratorApp({ initialSnapshot, user: initialUser, init
         setSnapshot(snap);
         if (!quiet) {
           setToast({
-            text: `اعمال به رستر: ${result.applied} موفق، ${result.rejected} رد.`,
+            text: `غنی‌سازی اعضای موجود: ${result.applied} موفق، ${result.rejected} رد.`,
           });
         }
         return { ok: true, snapshot: snap, result };
+      }
+      if (action === "SYNC_HIS_RECEPTIONS") {
+        const serverId = String(payload.contractServerId ?? "").trim();
+        if (!serverId) throw new Error("شناسه سرور قرارداد یافت نشد؛ صفحه را تازه کنید.");
+        const { syncHisReceptions } = await import("@/lib/api/contracts");
+        const result = await syncHisReceptions(
+          serverId,
+          payload.from ? String(payload.from) : null,
+          payload.to ? String(payload.to) : null
+        );
+        if (!quiet) {
+          setToast({
+            text: `مراجعات HIS: ${result.upserted} همگام، ${result.linkedPerson} لینک‌شده به عضو.`,
+          });
+        }
+        return { ok: true, result };
+      }
+      if (action === "LIST_HIS_RECEPTIONS") {
+        const serverId = String(payload.contractServerId ?? "").trim();
+        if (!serverId) throw new Error("شناسه سرور قرارداد یافت نشد؛ صفحه را تازه کنید.");
+        const { fetchHisReceptions } = await import("@/lib/api/contracts");
+        const items = await fetchHisReceptions(serverId, {
+          memberId: payload.memberId ? String(payload.memberId) : undefined,
+          from: payload.from ? String(payload.from) : undefined,
+          to: payload.to ? String(payload.to) : undefined,
+          includeCancelled: payload.includeCancelled === true,
+        });
+        return { ok: true, items };
       }
       if (action === "SET_CONTRACT_STATUS") {
         // UC-ADM-24 — تأیید تاکیدی در UI؛ اینجا فقط وضعیت را می‌نویسد
@@ -1932,10 +2058,251 @@ export function ClinicOrchestratorApp({ initialSnapshot, user: initialUser, init
         const admitted = await apiFetch<{ id: string }>(`/api/contracts/members/${memberServerId}/admit`, {
           method: "POST",
         });
+        // UC-ADM-42 — itinerary روز پس از پذیرش (idempotent)
+        try {
+          const { ensureDayVisit } = await import("@/lib/api/contracts");
+          await ensureDayVisit(memberServerId);
+        } catch {
+          /* مسیر بدون ایستگاه — پذیرش موفق می‌ماند */
+        }
         const snap = await loadWorkspaceSnapshot();
         setSnapshot(snap);
         if (!quiet) setToast({ text: "عضو در سیستم کلینیک پذیرش شد." });
         return { ok: true, snapshot: snap, createdPatientId: admitted.id };
+      }
+      if (action === "PIN_MEMBER_DATE") {
+        const { pinMemberDate } = await import("@/lib/api/contracts");
+        const memberServerId = String(payload.memberServerId ?? "").trim();
+        if (!memberServerId) throw new Error("شناسه سرور عضو یافت نشد.");
+        const dateRaw = payload.date == null || payload.date === "" ? null : String(payload.date).trim();
+        const sendCallSms = Boolean(payload.sendCallSms);
+        await pinMemberDate(memberServerId, dateRaw, sendCallSms);
+        const snap = await loadWorkspaceSnapshot();
+        setSnapshot(snap);
+        return { ok: true, snapshot: snap };
+      }
+      if (action === "UPSERT_DAY_QUOTA") {
+        const { upsertDayQuota } = await import("@/lib/api/contracts");
+        const contractServerId = String(payload.contractServerId ?? "").trim();
+        if (!contractServerId) throw new Error("شناسه سرور قرارداد یافت نشد.");
+        await upsertDayQuota(contractServerId, {
+          date: String(payload.date ?? "").trim(),
+          totalCap: Number(payload.totalCap) || 20,
+          genderFilter: String(payload.genderFilter ?? "همه"),
+          minAge: payload.minAge === "" || payload.minAge == null ? null : Number(payload.minAge),
+          maxAge: payload.maxAge === "" || payload.maxAge == null ? null : Number(payload.maxAge),
+          fillFormula: String(payload.fillFormula ?? "age_desc"),
+          notes: payload.notes != null ? String(payload.notes) : null,
+        });
+        const snap = await loadWorkspaceSnapshot();
+        setSnapshot(snap);
+        return { ok: true, snapshot: snap };
+      }
+      if (action === "REMOVE_DAY_QUOTA") {
+        const { removeDayQuota } = await import("@/lib/api/contracts");
+        const contractServerId = String(payload.contractServerId ?? "").trim();
+        const quotaId = String(payload.quotaId ?? payload.quotaServerId ?? "").trim();
+        if (!contractServerId || !quotaId) throw new Error("سقف روز یافت نشد.");
+        await removeDayQuota(contractServerId, quotaId);
+        const snap = await loadWorkspaceSnapshot();
+        setSnapshot(snap);
+        return { ok: true, snapshot: snap };
+      }
+      if (action === "RUN_DAY_AUTO_SCHEDULE") {
+        const { runDayAutoSchedule } = await import("@/lib/api/contracts");
+        const contractServerId = String(payload.contractServerId ?? "").trim();
+        const quotaId = String(payload.quotaId ?? "").trim();
+        if (!contractServerId || !quotaId) throw new Error("سقف روز یافت نشد.");
+        const sendCallSms = payload.sendCallSms === false ? false : true;
+        const meta = await runDayAutoSchedule(contractServerId, quotaId, sendCallSms);
+        const snap = await loadWorkspaceSnapshot();
+        setSnapshot(snap);
+        return { ok: true, snapshot: snap, meta };
+      }
+      if (action === "AUTO_DISTRIBUTE_ALL_DAY_QUOTAS") {
+        const { autoDistributeAllDayQuotas } = await import("@/lib/api/contracts");
+        const contractServerId = String(payload.contractServerId ?? "").trim();
+        if (!contractServerId) throw new Error("شناسه سرور قرارداد یافت نشد.");
+        const sendCallSms = payload.sendCallSms === false ? false : true;
+        const meta = await autoDistributeAllDayQuotas(contractServerId, sendCallSms);
+        const snap = await loadWorkspaceSnapshot();
+        setSnapshot(snap);
+        return { ok: true, snapshot: snap, meta };
+      }
+      if (action === "CLEAR_DAY_AUTO_SCHEDULE") {
+        const { clearDayAutoSchedule } = await import("@/lib/api/contracts");
+        const contractServerId = String(payload.contractServerId ?? "").trim();
+        const date = String(payload.date ?? "").trim();
+        if (!contractServerId || !date) throw new Error("تاریخ معتبر نیست.");
+        const meta = await clearDayAutoSchedule(contractServerId, date);
+        const snap = await loadWorkspaceSnapshot();
+        setSnapshot(snap);
+        return { ok: true, snapshot: snap, meta };
+      }
+      if (action === "ENSURE_DAY_VISIT") {
+        const { ensureDayVisit } = await import("@/lib/api/contracts");
+        const memberServerId = String(payload.memberServerId ?? "").trim();
+        if (!memberServerId) throw new Error("شناسه سرور عضو یافت نشد.");
+        await ensureDayVisit(memberServerId, payload.date ? String(payload.date) : null);
+        return { ok: true };
+      }
+      if (action === "CHECKIN_NEW_PATIENT") {
+        const { opsCheckInNew } = await import("@/lib/api/ops-day");
+        const clinicId =
+          snapshotRef.current.platform.clinics.find((c) => c.isCurrentTenant)?.id ??
+          snapshotRef.current.platform.clinics[0]?.id ??
+          "";
+        if (!clinicId) throw new Error("کلینیک جاری یافت نشد.");
+        const stationCodes = (Array.isArray(payload.stationCodes) ? payload.stationCodes : [])
+          .map((x) => String(x).trim())
+          .filter(Boolean);
+        const result = await opsCheckInNew({
+          clinicId,
+          nationalId: String(payload.nationalId ?? "").trim(),
+          gender: String(payload.gender ?? "").trim(),
+          stationCodes,
+          firstName: payload.firstName != null ? String(payload.firstName) : undefined,
+          lastName: payload.lastName != null ? String(payload.lastName) : undefined,
+          phone: payload.phone != null ? String(payload.phone) : undefined,
+          pathwayTitle: payload.pathwayTitle != null ? String(payload.pathwayTitle) : undefined,
+        });
+        const snap = await loadWorkspaceSnapshot();
+        setSnapshot(snap);
+        const local = snap.patients.find((p) => p.serverId === result.patientId);
+        if (!quiet) setToast({ text: "پذیرش روز ثبت شد." });
+        return {
+          ok: true,
+          snapshot: snap,
+          createdPatientId: local?.id ?? 0,
+          qrToken: result.qrToken,
+          patientServerId: result.patientId,
+        };
+      }
+      if (action === "REORDER_PATIENT_QUEUE") {
+        const { opsReorderPatientStations } = await import("@/lib/api/ops-day");
+        const patientId = Number(payload.patientId);
+        const patient =
+          snapshotRef.current.patients.find((p) => p.id === patientId) ??
+          snapshotRef.current.patients.find((p) => p.serverId === String(payload.patientServerId ?? ""));
+        const serverPatientId = patient?.serverId?.trim();
+        if (!serverPatientId) throw new Error("شناسه سرور بیمار یافت نشد.");
+        const ordered = Array.isArray(payload.orderedStationIds) ? payload.orderedStationIds : [];
+        // UI هنوز id عددی می‌فرستد؛ به Guid سرور نگاشت کن
+        const guidOrder = ordered
+          .map((raw) => {
+            const key = String(raw);
+            const st =
+              patient?.stations.find((s) => s.serverId === key) ??
+              patient?.stations.find((s) => String(s.id) === key);
+            return st?.serverId ?? (/^[0-9a-f-]{36}$/i.test(key) ? key : null);
+          })
+          .filter((x): x is string => Boolean(x));
+        if (guidOrder.length === 0) throw new Error("ایستگاه سرور برای جابه‌جایی یافت نشد.");
+        await opsReorderPatientStations(serverPatientId, guidOrder);
+        const snap = await loadWorkspaceSnapshot();
+        setSnapshot(snap);
+        return { ok: true, snapshot: snap };
+      }
+      if (action === "ASSIGN_TO_DOCTOR_ROOM") {
+        const { opsAssignDoctorRoom } = await import("@/lib/api/ops-day");
+        const patientId = Number(payload.patientId);
+        const patient =
+          snapshotRef.current.patients.find((p) => p.id === patientId) ??
+          snapshotRef.current.patients.find((p) => p.serverId === String(payload.patientServerId ?? ""));
+        const serverPatientId = patient?.serverId?.trim();
+        if (!serverPatientId) throw new Error("شناسه سرور بیمار یافت نشد.");
+        const roomCode = String(payload.roomCode ?? "").trim();
+        if (!roomCode) throw new Error("کد اتاق الزامی است.");
+        const room = snapshotRef.current.rooms.find((r) => r.code === roomCode);
+        await opsAssignDoctorRoom(serverPatientId, roomCode, room?.name ?? null);
+        const snap = await loadWorkspaceSnapshot();
+        setSnapshot(snap);
+        if (!quiet) setToast({ text: "ارجاع به مطب ثبت شد." });
+        return { ok: true, snapshot: snap };
+      }
+      if (action === "COMPLETE_DAY_STATION") {
+        const { opsCompleteStation } = await import("@/lib/api/ops-day");
+        const stationServerId = String(payload.stationServerId ?? payload.stationId ?? "").trim();
+        if (!stationServerId) throw new Error("شناسه ایستگاه یافت نشد.");
+        const rows = await opsCompleteStation(stationServerId);
+        if (!quiet) setToast({ text: "ایستگاه به‌عنوان انجام‌شده ثبت شد." });
+        return { ok: true, stations: rows };
+      }
+      if (action === "CALL_PATIENT_IN") {
+        const { callDayStation } = await import("@/lib/api/day-visits");
+        const stationId = String(payload.stationServerId ?? payload.stationId ?? "").trim();
+        if (!stationId || /^\d+$/.test(stationId)) throw new Error("شناسه سرور ایستگاه روزمراجعه لازم است.");
+        await callDayStation(stationId);
+        if (!quiet) setToast({ text: "فراخوان ثبت شد." });
+        return { ok: true };
+      }
+      if (action === "PATIENT_STATION_CHECKIN") {
+        const { checkInDayStation } = await import("@/lib/api/day-visits");
+        const stationId = String(payload.stationServerId ?? payload.stationId ?? "").trim();
+        if (!stationId || /^\d+$/.test(stationId)) throw new Error("شناسه سرور ایستگاه روزمراجعه لازم است.");
+        await checkInDayStation(stationId);
+        if (!quiet) setToast({ text: "حضور ثبت شد." });
+        return { ok: true };
+      }
+      if (action === "LINK_COMPANION") {
+        const {
+          linkCompanion,
+          mapApiCompanionLink,
+          patientStubFromCompanionLink,
+          fetchMyCompanionLinks,
+        } = await import("@/lib/api/companion-links");
+        await linkCompanion({
+          qrToken: String(payload.qrToken ?? "").trim(),
+          nationalId: String(payload.nationalId ?? "").trim(),
+          relationship: String(payload.relationship ?? "other"),
+          permission: String(payload.permission ?? "follow"),
+        });
+        const apiLinks = await fetchMyCompanionLinks();
+        const uid = userRef.current.id;
+        const mappedLinks = apiLinks.map((r) => mapApiCompanionLink(r, uid));
+        const stubs = apiLinks.map(patientStubFromCompanionLink);
+        setSnapshot((prev) => {
+          const byServer = new Map(
+            prev.patients.filter((p) => p.serverId).map((p) => [p.serverId!, p] as const)
+          );
+          for (const stub of stubs) {
+            if (stub.serverId && !byServer.has(stub.serverId)) byServer.set(stub.serverId, stub);
+          }
+          return { ...prev, links: mappedLinks, patients: [...byServer.values()] };
+        });
+        if (!quiet) setToast({ text: "پرونده به حساب شما متصل شد." });
+        return { ok: true };
+      }
+      if (action === "UNLINK_COMPANION") {
+        const {
+          unlinkCompanion,
+          fetchMyCompanionLinks,
+          mapApiCompanionLink,
+          patientStubFromCompanionLink,
+        } = await import("@/lib/api/companion-links");
+        const patientId = Number(payload.patientId);
+        const patient =
+          snapshotRef.current.patients.find((p) => p.id === patientId) ??
+          snapshotRef.current.patients.find((p) => p.serverId === String(payload.patientServerId ?? ""));
+        const serverPatientId =
+          patient?.serverId?.trim() ||
+          snapshotRef.current.links.find((l) => l.patientId === patientId)?.patientServerId;
+        if (!serverPatientId) throw new Error("شناسه سرور بیمار برای قطع لینک یافت نشد.");
+        await unlinkCompanion(serverPatientId);
+        const apiLinks = await fetchMyCompanionLinks();
+        const uid = userRef.current.id;
+        const mappedLinks = apiLinks.map((r) => mapApiCompanionLink(r, uid));
+        const stubs = apiLinks.map(patientStubFromCompanionLink);
+        setSnapshot((prev) => {
+          const kept = prev.patients.filter((p) => p.serverId !== serverPatientId);
+          const byServer = new Map(kept.filter((p) => p.serverId).map((p) => [p.serverId!, p] as const));
+          for (const stub of stubs) {
+            if (stub.serverId && !byServer.has(stub.serverId)) byServer.set(stub.serverId, stub);
+          }
+          return { ...prev, links: mappedLinks, patients: [...byServer.values()] };
+        });
+        if (!quiet) setToast({ text: "اتصال پرونده قطع شد." });
+        return { ok: true };
       }
       if (action === "SEND_CONTRACT_BULK_SMS") {
         // قالب پلتفرم (templateId) + memberServerIds از UI (Guid)
@@ -1969,9 +2336,10 @@ export function ClinicOrchestratorApp({ initialSnapshot, user: initialUser, init
         return { ok: true, snapshot: snap, sent };
       }
       // UC-SPC-01/02 — فهرست/جستجوی همهٔ بیماران کلینیک برای پزشک
+      // UC-RCP — همین جستجو برای پذیرش (فهرست پیشرفته)
       if (action === "SEARCH_SPECIALIST_PATIENTS" || action === "SEARCH_PATIENT_DIRECTORY") {
-        if (!hasApiRole("Specialist", "Admin", "Platform")) {
-          throw new Error("جستجوی بیماران فقط برای نقش پزشک (یا ادمین) در نشست فعلی مجاز است.");
+        if (!hasApiRole("Specialist", "Admin", "Platform", "Reception")) {
+          throw new Error("جستجوی بیماران برای نقش فعلی نشست مجاز نیست.");
         }
         const clinicId =
           String(payload.clinicId ?? "").trim() ||
@@ -1982,12 +2350,39 @@ export function ClinicOrchestratorApp({ initialSnapshot, user: initialUser, init
         const q = payload.query != null ? String(payload.query) : "";
         const take = Math.min(100, Math.max(1, Number(payload.take ?? 50) || 50));
         const rows = await searchPatients(clinicId, q, take);
+        if (action === "SEARCH_PATIENT_DIRECTORY") {
+          const candidates = rows.map((r) => {
+            const row = mapApiPatientToDirectoryRow(r);
+            return {
+              nationalId: row.nationalId,
+              patient: {
+                id: row.localId,
+                fullName: row.fullName,
+                nationalId: row.nationalId,
+                age: row.age,
+                gender: row.gender,
+                phone: row.phone,
+                pathwayTitle: row.pathwayTitle,
+                allergies: [] as { substance: string }[],
+                medications: [] as { name: string }[],
+                intakeCompleted: row.intakeCompleted,
+              },
+              currentStationName: null as string | null,
+              currentStationStatus: null as string | null,
+              hasActiveVisit: false,
+              activeVisitId: null as number | null,
+              visitCount: 1,
+              lastVisitAt: r.scheduledVisitDate ? String(r.scheduledVisitDate).slice(0, 10) : "",
+            };
+          });
+          return { ok: true, candidates };
+        }
         const candidates = rows.map(mapApiPatientToDirectoryRow);
         return { ok: true, candidates };
       }
       // UC-SPC-03 — استعلام کدملی
       if (action === "LOOKUP_PATIENT_BY_NATIONAL_ID") {
-        if (!hasApiRole("Specialist", "Admin", "Platform")) {
+        if (!hasApiRole("Specialist", "Admin", "Platform", "Reception")) {
           throw new Error("استعلام کدملی برای نقش فعلی نشست مجاز نیست.");
         }
         const clinicId =
@@ -2008,24 +2403,69 @@ export function ClinicOrchestratorApp({ initialSnapshot, user: initialUser, init
           candidate,
         };
       }
-      // UC-SPC-04/05/06 — hydrate chart + پاسخ submitted + مدارک
+      // UC-SPC-04/05/06 — hydrate مرحله‌ای: shell سپس detail (flags)؛ مدارک lazy
       if (action === "OPEN_SPECIALIST_CHART") {
         if (!hasApiRole("Specialist")) {
-          // chart فقط نقش Specialist در API؛ سوئیچ UI کافی نیست
           throw new Error("باز کردن پرونده پزشکی به نقش پزشک در نشست فعلی نیاز دارد.");
         }
         const serverId = String(payload.serverPatientId ?? payload.patientServerId ?? "").trim();
         if (!serverId) throw new Error("شناسه سرور بیمار یافت نشد.");
-        const chart = await fetchPatientChart(serverId);
-        let formResponse: FormResponse | null = null;
-        const formId = chart.formId ? String(chart.formId) : "";
-        if (formId) {
-          const mapped = await fetchSpecialistFormResponse(serverId, formId);
+        const phase = String(payload.phase ?? "shell").toLowerCase();
+
+        const resolveFormDef = async (
+          formResponse: FormResponse | null,
+          formId: string
+        ) => {
+          const responseFormId = formResponse?.formId || formId;
+          let formDef =
+            (responseFormId && snapshotRef.current.forms?.find((f) => f.id === responseFormId)) ||
+            (formResponse?.formCode
+              ? snapshotRef.current.forms?.find((f) => f.code === formResponse.formCode)
+              : null) ||
+            null;
+          if (formResponse && !formDef && responseFormId) {
+            try {
+              const structure = await apiFetch<ApiFormStructure>(
+                `/api/forms/${encodeURIComponent(responseFormId)}`
+              );
+              formDef = mapApiFormStructure(structure);
+            } catch {
+              formDef = null;
+            }
+          }
+          return formDef;
+        };
+
+        if (phase === "stub") {
+          const row = payload.directoryRow as SpecialistDirectoryRow | undefined;
+          if (!row?.serverId) throw new Error("ردیف فهرست بیمار ناقص است.");
+          const existing = snapshotRef.current.patients.find((p) => p.serverId === row.serverId);
+          const patientDto = existing ?? mapDirectoryRowToStub(row);
+          if (!existing) {
+            setSnapshot((prev) => {
+              const others = prev.patients.filter(
+                (p) => p.serverId !== row.serverId && p.id !== patientDto.id
+              );
+              return { ...prev, patients: [...others, patientDto] };
+            });
+          }
+          return { ok: true, patientId: patientDto.id, serverId: row.serverId, phase: "stub" };
+        }
+
+        if (phase === "detail") {
+          const existing =
+            snapshotRef.current.patients.find((p) => p.serverId === serverId) ?? null;
+          const formId = String(payload.formId ?? existing?.formResponses?.[0]?.formId ?? "").trim();
+          if (!formId || !existing) {
+            return { ok: true, patientId: existing?.id ?? 0, serverId, phase: "detail", skipped: true };
+          }
+          const flagsOnly = payload.flagsOnly !== false;
+          const mapped = await fetchSpecialistFormResponse(serverId, formId, { flagsOnly });
+          let formResponse: FormResponse | null = null;
           if (mapped) {
-            const localId = mapApiPatientToDirectoryRow(chart.patient).localId;
             formResponse = {
               id: mapped.id,
-              patientId: localId,
+              patientId: existing.id,
               formId: mapped.formId,
               formCode: mapped.formCode,
               formVersion: 1,
@@ -2036,28 +2476,81 @@ export function ClinicOrchestratorApp({ initialSnapshot, user: initialUser, init
               completedAt: mapped.submittedAt,
               answers: mapped.answers,
               context: {
-                gender: chart.patient.gender ?? "",
-                age: chart.patient.age ?? 0,
-                maritalStatus: chart.patient.maritalStatus ?? "",
+                gender: existing.gender ?? "",
+                age: existing.age ?? 0,
+                maritalStatus: existing.maritalStatus ?? "",
               },
             };
           }
+          const formDef = await resolveFormDef(formResponse, formId);
+          const familyHistory =
+            formDef && formResponse
+              ? (await import("@/lib/form-engine")).extractFamilyHistoryFromResponse(
+                  formDef,
+                  formResponse
+                )
+              : existing.familyHistory;
+          const surgeries =
+            formDef && formResponse
+              ? (await import("@/lib/form-engine")).extractSurgeriesFromResponse(
+                  formDef,
+                  formResponse
+                )
+              : existing.surgeries;
+          const patientDto = {
+            ...existing,
+            formResponses: formResponse ? [formResponse] : existing.formResponses,
+            familyHistory,
+            surgeries,
+            intakeCompleted:
+              existing.intakeCompleted ||
+              (formResponse?.status ?? "").toLowerCase() === "submitted",
+          };
+          setSnapshot((prev) => {
+            const others = prev.patients.filter(
+              (p) => p.serverId !== serverId && p.id !== patientDto.id
+            );
+            const forms =
+              formDef && !(prev.forms ?? []).some((f) => f.id === formDef!.id)
+                ? [...(prev.forms ?? []), formDef]
+                : prev.forms;
+            return { ...prev, patients: [...others, patientDto], forms };
+          });
+          return { ok: true, patientId: patientDto.id, serverId, phase: "detail" };
         }
-        let documents: PatientIntakeDocumentGroup[] = [];
-        try {
-          documents = await fetchMappedIntakeDocuments(serverId);
-        } catch {
-          // نبود مدرک نباید باز شدن chart را بشکند
-          documents = [];
+
+        if (phase === "clinical") {
+          const summaries = (payload.clinicalSummaries as ClinicalChartSummaryApi[] | undefined) ?? [];
+          setSnapshot((prev) => ({
+            ...prev,
+            patients: prev.patients.map((p) =>
+              p.serverId === serverId
+                ? { ...p, clinicalChartSummaries: summaries }
+                : p
+            ),
+          }));
+          return { ok: true, serverId, phase: "clinical" };
         }
-        // تعریف فرم از snapshot تا سوابق خانوادگی از پاسخ استخراج شود
-        const formDef =
-          (formId && snapshotRef.current.forms?.find((f) => f.id === formId)) ||
-          (formResponse?.formCode
-            ? snapshotRef.current.forms?.find((f) => f.code === formResponse.formCode)
-            : null) ||
-          null;
-        const merged = mergeSpecialistChart(chart, formResponse, documents, formDef);
+
+        if (phase === "docs") {
+          const documents = await fetchMappedIntakeDocuments(serverId).catch(
+            () => [] as PatientIntakeDocumentGroup[]
+          );
+          setSnapshot((prev) => ({
+            ...prev,
+            patients: prev.patients.map((p) =>
+              p.serverId === serverId ? { ...p, intakeDocuments: documents } : p
+            ),
+          }));
+          return { ok: true, serverId, phase: "docs", count: documents.length };
+        }
+
+        // phase=shell (پیش‌فرض): فقط chart — بدون answers کامل و بدون مدارک
+        const chart = await fetchPatientChart(serverId);
+        const formId = chart.formId ? String(chart.formId) : "";
+        const prevDocs =
+          snapshotRef.current.patients.find((p) => p.serverId === serverId)?.intakeDocuments ?? [];
+        const merged = mergeSpecialistChart(chart, null, prevDocs, null);
         const patientDto = merged.patient;
         setSnapshot((prev) => {
           const others = prev.patients.filter(
@@ -2070,10 +2563,16 @@ export function ClinicOrchestratorApp({ initialSnapshot, user: initialUser, init
           ok: true,
           patientId: patientDto.id,
           serverId,
+          formId,
+          phase: "shell",
           patient: patientDto,
           openClinicalVisitId: merged.openClinicalVisitId,
           clinicalSummaries: merged.clinicalSummaries,
         };
+      }
+      if (action === "RECORD_FRAUD_CONSENT") {
+        // UC-OWN-16 — رضایت در sessionStorage کلاینت ثبت شده؛ API اختیاری آینده
+        return { ok: true, consentedAt: payload.consentedAt ?? null };
       }
       if (action === "RESET_MOCK_DATA") {
         throw new Error(
@@ -2082,8 +2581,6 @@ export function ClinicOrchestratorApp({ initialSnapshot, user: initialUser, init
       }
       // برچسب فارسی برای toast — کد انگلیسی اکشن به کاربر نشان داده نمی‌شود
       const unwiredActionFa: Record<string, string> = {
-        PIN_MEMBER_DATE: "ثبت نوبت دستی",
-        UPSERT_DAY_QUOTA: "تعیین سقف روزانه",
         AUTO_FILL_DAY: "توزیع خودکار نوبت",
         SEND_DAY_CALLS: "فراخوان روزانه",
         UPDATE_CONTRACT_API: "تنظیم API قرارداد",
@@ -2126,6 +2623,12 @@ export function ClinicOrchestratorApp({ initialSnapshot, user: initialUser, init
   };
 
   const logout = async () => {
+    try {
+      const { clearReceptionQueueFilters } = await import("@/lib/reception-queue-filters");
+      clearReceptionQueueFilters();
+    } catch {
+      /* ignore */
+    }
     stopOwnerGpsWatch();
     await signOut();
     navigateTo("/login", { replace: true });
@@ -2141,13 +2644,18 @@ export function ClinicOrchestratorApp({ initialSnapshot, user: initialUser, init
     if (role === "owner" && activePatient?.serverId) return;
     setBusy(true);
     try {
-      const fullName = normalizePersianLetters(profileName.trim());
+      const firstName = normalizePersianLetters(profileFirstName.trim());
+      const lastName = normalizePersianLetters(profileLastName.trim());
+      if (firstName.length < 2 || lastName.length < 2) {
+        throw new Error("نام و نام‌خانوادگی را جدا و کامل وارد کنید.");
+      }
       const jobTitle = normalizePersianLetters(profileTitle.trim());
-      setUser({ ...user, fullName, jobTitle });
+      const fullName = `${firstName} ${lastName}`.trim();
+      setUser({ ...user, firstName, lastName, fullName, jobTitle });
       setProfileOpen(false);
       setToast({ text: "نام نمایشی در این نشست به‌روز شد." });
-    } catch {
-      setToast({ text: "ذخیره حساب انجام نشد.", error: true });
+    } catch (err) {
+      setToast({ text: err instanceof Error ? err.message : "ذخیره حساب انجام نشد.", error: true });
     } finally {
       setBusy(false);
     }
@@ -2399,7 +2907,26 @@ export function ClinicOrchestratorApp({ initialSnapshot, user: initialUser, init
                   </div>
                   <div className="max-h-72 space-y-1 overflow-y-auto">
                     {unread.slice(0, 8).map((a) => (
-                      <button key={a.id} onClick={() => openPatient(a.patientId)} className="w-full rounded-xl bg-slate-50 p-2.5 text-right hover:bg-teal-50">
+                      <button
+                        key={a.key}
+                        onClick={() => {
+                          void (async () => {
+                            if (a.staffNoticeId) {
+                              try {
+                                await apiFetch(`/api/staff-notices/${a.staffNoticeId}/acknowledge`, { method: "POST" });
+                                setSnapshot(await loadWorkspaceSnapshot());
+                              } catch {
+                                /* نادیده — اعلان در لیست می‌ماند */
+                              }
+                              setNotificationsOpen(false);
+                              if (role === "admin" || role === "platform") navigate("patients");
+                              return;
+                            }
+                            if (a.patientId != null) openPatient(a.patientId);
+                          })();
+                        }}
+                        className="w-full rounded-xl bg-slate-50 p-2.5 text-right hover:bg-teal-50"
+                      >
                         <span className="text-[10px] font-semibold text-slate-600">{a.patient}</span>
                         <p className="mt-1 line-clamp-2 text-[10px] leading-5 text-slate-400">{a.message}</p>
                       </button>
@@ -2433,7 +2960,13 @@ export function ClinicOrchestratorApp({ initialSnapshot, user: initialUser, init
                   <strong className="block text-[11px] font-semibold text-slate-600">{user.fullName}</strong>
                   <span className="mt-1 flex items-center gap-1 text-[9px] text-slate-400">
                     <ShieldCheck className="h-2.5 w-2.5 text-teal-600" />
-                    {user.primaryRole === "platform" ? "ادمین کل" : role === "supervisor" ? "ناظر سازمان" : activeRole.label}
+                    {user.primaryRole === "platform" && role === "platform"
+                      ? "ادمین کل"
+                      : role === "supervisor"
+                        ? "ناظر سازمان"
+                        : role === "specialist"
+                          ? specialtyLabel(user.specialtyCode) ?? activeRole.label
+                          : activeRole.label}
                   </span>
                 </span>
                 <ChevronDown className="h-3 w-3 text-slate-400" />
@@ -2459,7 +2992,8 @@ export function ClinicOrchestratorApp({ initialSnapshot, user: initialUser, init
           </div>
         </header>
 
-        <main className="app-main-scale mx-auto max-w-[1700px] px-4 pt-6 pb-24 md:px-6 lg:px-8 lg:pt-7 lg:pb-8">
+        {/* pb موبایل ≈ ارتفاع ناوبری پایین (~۶۰px)؛ pb-24 فاصلهٔ الکی می‌ساخت */}
+        <main className="app-main-scale mx-auto max-w-[1700px] px-4 pt-6 pb-16 md:px-6 lg:px-8 lg:pt-7 lg:pb-8">
           {current !== "dashboard" && (
             <div className="mb-6">
               <div className="mb-2 flex items-center gap-1.5 text-[10px] text-slate-400">
@@ -2496,17 +3030,30 @@ export function ClinicOrchestratorApp({ initialSnapshot, user: initialUser, init
           )}
 
           {current === "records" && (
-            <PatientWorkspace key={`record-${activeId}`} snapshot={snapshot} selectedPatientId={activeId} onSelectPatient={(id) => navigate("records", id)} onNavigate={navigate} onAction={act} busy={busy} />
+            <PatientWorkspace
+              key={`record-${activeId}`}
+              snapshot={snapshot}
+              selectedPatientId={activeId}
+              onSelectPatient={(id) => navigate("records", id)}
+              onNavigate={navigate}
+              onAction={act}
+              busy={busy}
+              canEditProfile={canEditClinicPatientProfile(role, hasApiRole("Admin", "Platform"))}
+            />
           )}
 
-          {["admission", "flow", "queues", "alerts"].includes(current) && role === "platform" && (
+          {["admission", "flow", "queues", "alerts"].includes(current) &&
+            (role === "platform" || role === "reception" || role === "admin") && (
             <ReceptionProfile
               key={current}
               snapshot={snapshot}
               selectedPatientId={activeId}
               onSelectPatient={setSelectedPatientId}
               onSwitchToPatientMobile={openPatient}
-              onAction={async (p) => { await execute(p); }}
+              onAction={async (p) => execute(p) as Promise<{
+                createdPatientId?: number;
+                qrToken?: string;
+              } | void>}
               busy={busy}
               initialSection={receptionSection}
             />
@@ -2542,17 +3089,9 @@ export function ClinicOrchestratorApp({ initialSnapshot, user: initialUser, init
                     <button type="button" className="font-bold text-teal-700" onClick={() => navigate("records")}>
                       پرونده سلامتجو
                     </button>{" "}
-                    یک بیمار انتخاب کنید. یا فرم‌های اختصاصی خود را در پایین طراحی کنید.
+                    یک بیمار انتخاب کنید. طراحی و انتشار قالب‌ها فقط با ادمین کلینیک / ادمین کل است.
                   </div>
                 )}
-                <ClinicalFormsBuilder
-                  clinicId={
-                    snapshot.platform.clinics.find((c) => c.isCurrentTenant)?.id ??
-                    snapshot.platform.clinics[0]?.id ??
-                    ""
-                  }
-                  asClinicAdmin={false}
-                />
               </div>
             )
           )}
@@ -2706,10 +3245,27 @@ export function ClinicOrchestratorApp({ initialSnapshot, user: initialUser, init
           const Icon = PAGE_ICONS[item];
           const active = current === item;
           return (
-            <button key={item} onClick={() => navigate(item)} aria-current={active ? "page" : undefined} className={`relative flex flex-col items-center gap-1 rounded-xl py-1.5 text-[9px] font-semibold transition ${active ? "text-teal-700" : "text-slate-400"}`}>
-              <Icon className="h-[18px] w-[18px] stroke-[1.7]" />
-              <span className="max-w-full truncate px-0.5">{shortLabelFor(role, item)}</span>
-              {item === "alerts" && unread.length > 0 && <span className="absolute top-1 right-3 h-1.5 w-1.5 rounded-full bg-[#ec9476]" />}
+            <button
+              key={item}
+              type="button"
+              onClick={() => navigate(item)}
+              aria-current={active ? "page" : undefined}
+              className={`relative flex flex-col items-center gap-1 rounded-xl py-1.5 text-[9px] font-semibold transition ${
+                active
+                  ? "bg-teal-50 text-teal-800 ring-1 ring-inset ring-teal-200/90"
+                  : "text-slate-400 hover:text-slate-600"
+              }`}
+            >
+              {active ? (
+                <span aria-hidden className="absolute inset-x-3 top-0 h-0.5 rounded-full bg-teal-600" />
+              ) : null}
+              <Icon className={`h-[18px] w-[18px] ${active ? "stroke-[2.1]" : "stroke-[1.7]"}`} />
+              <span className={`max-w-full truncate px-0.5 ${active ? "font-extrabold" : ""}`}>
+                {shortLabelFor(role, item)}
+              </span>
+              {item === "alerts" && unread.length > 0 && (
+                <span className="absolute top-1 right-3 h-1.5 w-1.5 rounded-full bg-[#ec9476]" />
+              )}
             </button>
           );
         })}
@@ -2722,7 +3278,7 @@ export function ClinicOrchestratorApp({ initialSnapshot, user: initialUser, init
       </nav>
 
       {(toast || recordTip) && (
-        <div className={`fixed right-4 bottom-24 left-4 z-[100] flex max-w-md flex-col gap-2 lg:right-auto lg:bottom-6 lg:left-6`}>
+        <div className={`fixed right-4 bottom-16 left-4 z-[100] flex max-w-md flex-col gap-2 lg:right-auto lg:bottom-6 lg:left-6`}>
           {recordTip && (
             <div role="status" className="flex items-center gap-2.5 rounded-xl border border-slate-200 bg-white px-4 py-3 text-slate-600 shadow-xl">
               <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-slate-50">
@@ -2739,7 +3295,7 @@ export function ClinicOrchestratorApp({ initialSnapshot, user: initialUser, init
               <span className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-full ${toast.error ? "bg-rose-50" : "bg-teal-50"}`}>
                 {toast.error ? <X className="h-3.5 w-3.5" /> : <Check className="h-3.5 w-3.5" />}
               </span>
-              <span className="flex-1 text-[11px] leading-6">{toast.text}</span>
+              <span className="flex-1 break-words text-[11px] leading-6 line-clamp-3">{toast.text}</span>
               <button type="button" onClick={() => setToast(null)} aria-label="بستن پیام">
                 <X className="h-3 w-3 text-slate-400" />
               </button>
@@ -2770,9 +3326,19 @@ export function ClinicOrchestratorApp({ initialSnapshot, user: initialUser, init
                           p.id === activePatient.id ? { ...p, ...patch } : p
                         ),
                       }));
-                      if (patch.fullName) {
-                        setUser((u) => ({ ...u, fullName: String(patch.fullName) }));
-                        setProfileName(String(patch.fullName));
+                      if (patch.firstName != null || patch.lastName != null || patch.fullName) {
+                        const firstName = String(patch.firstName ?? "").trim();
+                        const lastName = String(patch.lastName ?? "").trim();
+                        const fullName =
+                          String(patch.fullName ?? "").trim() || `${firstName} ${lastName}`.trim();
+                        setUser((u) => ({
+                          ...u,
+                          ...(firstName ? { firstName } : {}),
+                          ...(lastName ? { lastName } : {}),
+                          fullName: fullName || u.fullName,
+                        }));
+                        if (firstName) setProfileFirstName(firstName);
+                        if (lastName) setProfileLastName(lastName);
                       }
                       setToast({ text: "پروفایل پرونده به‌روز شد." });
                     }}
@@ -2785,10 +3351,28 @@ export function ClinicOrchestratorApp({ initialSnapshot, user: initialUser, init
                         ? "به‌عنوان ادمین کل می‌توانید از سایدبار وارد فضای کاری نقش‌های دیگر شوید؛ حساب واقعی شما تغییر نمی‌کند."
                         : "هر نقش فضای کاری مستقل دارد؛ نقش فعال شما از حساب ورود می‌آید و سوئیچ به نقش‌های دیگر فقط برای ادمین کل فعال است."}
                     </p>
-                    <label className="app-label">
-                      نام و نام خانوادگی
-                      <AppInput required className="app-input mt-2" value={profileName} onChange={(e) => setProfileName(e.target.value)} />
-                    </label>
+                    <div className="grid gap-3 sm:grid-cols-2">
+                      <label className="app-label">
+                        نام
+                        <AppInput
+                          required
+                          minLength={2}
+                          className="app-input mt-2"
+                          value={profileFirstName}
+                          onChange={(e) => setProfileFirstName(e.target.value)}
+                        />
+                      </label>
+                      <label className="app-label">
+                        نام‌خانوادگی
+                        <AppInput
+                          required
+                          minLength={2}
+                          className="app-input mt-2"
+                          value={profileLastName}
+                          onChange={(e) => setProfileLastName(e.target.value)}
+                        />
+                      </label>
+                    </div>
                     <label className="app-label">
                       سمت سازمانی
                       <AppInput required className="app-input mt-2" value={profileTitle} onChange={(e) => setProfileTitle(e.target.value)} />

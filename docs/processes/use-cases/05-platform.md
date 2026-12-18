@@ -24,8 +24,21 @@
 | UC-PLT-16 | قالب‌های پیامک گروهی | `GET/PUT /api/platform/sms-templates` · `GET /api/sms-templates` |
 | UC-PLT-17 | گارد ضدسوءاستفاده API | `ApiAbuse` middleware · `GET/POST /api/platform/api-abuse*` · تعلیق + SMS |
 | UC-PLT-18 | ترجیحات نمایش UI (مقیاس فونت) | `GET /api/auth/me` · `PUT /api/auth/me/ui-prefs` |
+| UC-PLT-19 | اعلان خلاصه پیش‌پذیرش غایب | `GET/POST /api/staff-notices*` · زنگ هدر (هم‌تراز UC-ADM-48) |
 
 ---
+
+### UC-PLT-19 — اعلان خلاصه پیش‌پذیرش غایب
+
+- **بازیگر اصلی:** ادمین کل (و ادمین کلینیک — UC-ADM-48)
+- **بازیگر ثانویه:** سیستم (Ensure هنگام chart / intake-status / seed)
+- **هدف:** وقتی Intake تکمیل است ولی پاسخ Submitted پیش‌پذیرش در پرونده نیست، اعلان داخلی برای Admin و Platform
+- **پیش‌شرط:** نقش Admin یا Platform؛ ردیف `StaffNotice` با `Kind=PreadmitSummaryMissing`
+- **پس‌شرط موفقیت:** اعلان در زنگ هدر؛ acknowledge → `Acknowledged=true`
+- **اکشن فنی:** `GET /api/staff-notices`؛ `POST /api/staff-notices/{id}/acknowledge`؛ Ensure از `GetChart` / `GetIntakeStatus` / seed
+- **سناریوی اصلی:** پزشک/ادمین پروندهٔ بدون خلاصه را باز می‌کند → اعلان ساخته می‌شود → ادمین کل در زنگ می‌بیند و تأیید می‌کند
+- **Na:** نقش غیر Admin/Platform → 403
+- **Nx:** اعلان تکراری باز برای همان بیمار ساخته نمی‌شود (idempotent)
 
 ### UC-PLT-18 — ترجیحات نمایش UI (مقیاس فونت)
 
@@ -33,7 +46,7 @@
 - **بازیگر ثانویه:** سیستم
 - **هدف:** بزرگ/کوچک کردن متن UI (به‌ویژه تبلت) از هدر؛ ماندگاری در پروفایل همان کاربر
 - **پیش‌شرط:** نشست معتبر (غیر pending)
-- **پس‌شرط موفقیت:** `User.UiPrefsJson.fontScale` در بازهٔ ۰٫۹…۲٫۰ (گام ۰٫۰۵)؛ `--nabz-ui-scale` روی `main` (هدر ثابت می‌ماند)
+- **پس‌شرط موفقیت:** `User.UiPrefsJson.fontScale` در بازهٔ ۰٫۹…۲٫۰ (گام ۰٫۰۵)؛ `zoom` روی `main.app-main-scale` از `--nabz-ui-scale` (هدر ثابت می‌ماند)
 - **اکشن فنی:** `PUT /api/auth/me/ui-prefs` با `{ fontScale }`؛ خواندن از `GET /api/auth/me`
 - **سناریوی اصلی:** کاربر آیکن اندازه متن در هدر را می‌زند → پاپ‌آپ با اسلایدر/الف± → درگ یا کلیک بدون پرش کنترل → debounce ذخیره در پروفایل
 - **Na:** نشست pending → Conflict

@@ -5,6 +5,7 @@
  */
 
 import { apiFetch, ApiError, getApiBaseUrl, readApiToken } from "@/lib/api/http";
+import type { FormPackageFormDocument } from "@/lib/form-package-json";
 import type {
   FormAnswer,
   FormAnswerValue,
@@ -22,6 +23,8 @@ export interface ApiFormStructure {
   title: string;
   status: string;
   version: number;
+  isActive?: boolean;
+  isPreview?: boolean;
   targetAudienceJson: string;
   warningText?: string | null;
   sections: Array<{ id: string; code: string; title: string; sortOrder: number; guideText?: string | null }>;
@@ -119,6 +122,8 @@ export function mapApiFormStructure(s: ApiFormStructure, sortOrder = 0): FormDef
     version: s.version,
     status,
     sortOrder,
+    isActive: Boolean(s.isActive),
+    isPreview: Boolean(s.isPreview),
     warningText: s.warningText ?? "",
     targetAudience: {
       gender,
@@ -139,9 +144,36 @@ export function filterPreAdmitWorkspaceForms(forms: FormDefinition[]): FormDefin
   });
 }
 
-export async function fetchClinicForms(clinicId: string): Promise<FormDefinition[]> {
+const GUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+export function isApiGuid(id: string): boolean {
+  return GUID_RE.test(id);
+}
+
+export interface ApiFormSummary {
+  id: string;
+  code: string;
+  title: string;
+  status: string;
+  version: number;
+  isActive?: boolean;
+  isPreview?: boolean;
+}
+
+export interface FormChannelState {
+  code: string;
+  activeFormId: string | null;
+  activeVersion: number | null;
+  previewFormId: string | null;
+  previewVersion: number | null;
+}
+
+export async function fetchClinicForms(
+  clinicId: string,
+  channel: "active" | "preview" = "active"
+): Promise<FormDefinition[]> {
   const structures = await apiFetch<ApiFormStructure[]>(
-    `/api/forms/structures?clinicId=${encodeURIComponent(clinicId)}`,
+    `/api/forms/structures?clinicId=${encodeURIComponent(clinicId)}&channel=${channel}`,
   );
   return filterPreAdmitWorkspaceForms(
     structures
@@ -186,6 +218,125 @@ export async function uploadFormPackageJson(clinicId: string, file: File): Promi
   return apiFetch(`/api/forms/package?clinicId=${encodeURIComponent(clinicId)}`, {
     method: "POST",
     body,
+  });
+}
+
+export async function upsertForm(
+  clinicId: string,
+  body: {
+    formId?: string | null;
+    code: string;
+    title: string;
+    warningText?: string | null;
+    targetAudienceJson: string;
+  }
+): Promise<ApiFormSummary> {
+  return apiFetch<ApiFormSummary>(`/api/forms?clinicId=${encodeURIComponent(clinicId)}`, {
+    method: "POST",
+    body: {
+      formId: body.formId && isApiGuid(body.formId) ? body.formId : null,
+      code: body.code,
+      title: body.title,
+      warningText: body.warningText ?? null,
+      targetAudienceJson: body.targetAudienceJson,
+    },
+  });
+}
+
+export function formDefinitionToStructurePayload(form: FormDefinition) {
+  const sectionCodeById = new Map(form.sections.map((s) => [s.id, s.code]));
+  const sections = form.sections.map((s) => ({
+    id: isApiGuid(s.id) ? s.id : null,
+    code: s.code,
+    title: s.title,
+    sortOrder: s.sortOrder,
+    guideText: s.guideText || null,
+  }));
+  const items = form.items.map((it) => {
+    const sectionCode = sectionCodeById.get(it.sectionId) ?? form.sections[0]?.code ?? "";
+    return {
+      id: isApiGuid(it.id) ? it.id : null,
+      sectionCode,
+      code: it.code,
+      labelFa: it.labelFa,
+      inputType: it.inputType,
+      required: it.required,
+      sortOrder: it.sortOrder,
+      visibilityRulesJson: JSON.stringify(it.visibilityRules ?? []),
+      helpText: it.helpText || null,
+      selectOptionsJson: it.selectOptions != null ? JSON.stringify(it.selectOptions) : null,
+      codingJson: JSON.stringify(it.coding ?? {}),
+    };
+  });
+  return { sections, items };
+}
+
+export async function upsertFormStructure(formId: string, form: FormDefinition): Promise<void> {
+  const { sections, items } = formDefinitionToStructurePayload(form);
+  await apiFetch(`/api/forms/${encodeURIComponent(formId)}/structure`, {
+    method: "PUT",
+    body: { sections, items },
+  });
+}
+
+export async function publishForm(formId: string, setActive = true): Promise<void> {
+  await apiFetch(`/api/forms/${encodeURIComponent(formId)}/publish?setActive=${setActive ? "true" : "false"}`, {
+    method: "POST",
+  });
+}
+
+export async function forkForm(formId: string): Promise<ApiFormSummary> {
+  return apiFetch<ApiFormSummary>(`/api/forms/${encodeURIComponent(formId)}/fork`, { method: "POST" });
+}
+
+export async function setFormChannel(
+  clinicId: string,
+  code: string,
+  body: { activeFormId?: string | null; previewFormId?: string | null }
+): Promise<void> {
+  await apiFetch(`/api/forms/channels/${encodeURIComponent(code)}?clinicId=${encodeURIComponent(clinicId)}`, {
+    method: "PUT",
+    body: {
+      activeFormId: body.activeFormId ?? null,
+      previewFormId: body.previewFormId ?? null,
+    },
+  });
+}
+
+export async function getFormChannel(clinicId: string, code: string): Promise<FormChannelState | null> {
+  try {
+    return await apiFetch<FormChannelState>(
+      `/api/forms/channels/${encodeURIComponent(code)}?clinicId=${encodeURIComponent(clinicId)}`
+    );
+  } catch (e) {
+    if (e instanceof ApiError && e.status === 404) return null;
+    throw e;
+  }
+}
+
+export async function applyFormStructureFromJson(
+  formId: string,
+  packageForm: FormPackageFormDocument
+): Promise<void> {
+  await apiFetch(`/api/forms/${encodeURIComponent(formId)}/structure-from-json`, {
+    method: "POST",
+    body: packageForm,
+  });
+}
+
+export async function listFormVersions(clinicId: string, code: string): Promise<ApiFormSummary[]> {
+  return apiFetch<ApiFormSummary[]>(
+    `/api/forms/versions?clinicId=${encodeURIComponent(clinicId)}&code=${encodeURIComponent(code)}`
+  );
+}
+
+export async function reorderFormItems(
+  formId: string,
+  orders: Array<{ itemId: string; sortOrder: number }>
+): Promise<void> {
+  await apiFetch(`/api/forms/${encodeURIComponent(formId)}/reorder-items`, {
+    method: "POST",
+    body: orders.map((o) => ({ itemId: o.itemId, sortOrder: o.sortOrder })),
   });
 }
 
@@ -317,11 +468,17 @@ export async function fetchMyFormResponse(
 /** UC-SPC-05 — پاسخ submitted برای پزشک؛ draft پنهان است (null). */
 export async function fetchSpecialistFormResponse(
   patientId: string,
-  formId: string
+  formId: string,
+  opts?: { flagsOnly?: boolean }
 ): Promise<MyFormResponseMapped | null> {
   try {
+    const qs = new URLSearchParams({
+      patientId,
+      formId,
+    });
+    if (opts?.flagsOnly) qs.set("mode", "flags");
     const dto = await apiFetch<MyFormResponseApi>(
-      `/api/forms/responses?patientId=${encodeURIComponent(patientId)}&formId=${encodeURIComponent(formId)}`
+      `/api/forms/responses?${qs.toString()}`
     );
     return mapMyFormResponse(dto);
   } catch (e) {

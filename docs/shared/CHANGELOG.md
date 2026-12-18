@@ -9,6 +9,47 @@
 
 # Changelog نگارش اسناد
 
+## ۱۴۰۵/۰۹/۲۵ — موج ۹ همراه (اسناد)
+
+- [`../processes/use-cases/07-companion.md`](../processes/use-cases/07-companion.md)؛ به‌روزرسانی future companion.
+
+## ۱۴۰۵/۰۹/۲۵ — موج ۸ پذیرش روز (اسناد)
+
+- افزودن [`../processes/use-cases/06-reception.md`](../processes/use-cases/06-reception.md)؛ به‌روزرسانی future reception و actors؛ ردیف ماتریس/کاتالوگ Unit.
+
+## ۱۴۰۵/۰۹/۲۵ — موج ۶ سخت‌سازی HIS + پل روزمراجعه
+
+- UC-ADM-40…42 · OWN-15 · SPC-24؛ reality-map §۵/§۷؛ درخواست ستون ReceptionId برای orders_performed.
+
+## ۱۴۰۵/۰۹/۲۵ — موج ۵ بستن بستهٔ HIS v1
+
+- UC-ADM-38/39 · UC-SPC-23 + reality-map + ماتریس TC/SMK؛ یادآوری غایب بودن ویو نتیجه.
+
+## ۱۴۰۵/۰۹/۲۵ — موج ۴ تاریخچه HisReception روی پرونده
+
+- UC-SPC-22 / UC-ADM-37 + ماتریس TC/SMK؛ تب بیمارستان و API پرونده.
+
+## ۱۴۰۵/۰۹/۲۵ — موج ۳ HisReception (اسناد همراه کد)
+
+- UC-ADM-36 + reality-map / future EMR تفکیک؛ ماتریس TC-ADM-36 و SMK-API-ADM-36.
+
+## ۱۴۰۵/۰۹/۲۵ — موج ۲ reconciliation / Enrich (اسناد همراه کد)
+
+- UC-ADM-35 بازنویسی Enrich-only + چهارسطل؛ reality-map / glossary / unit-test-scenarios / process-changelog هم‌تراز کد.
+- remediation بازبینی: پاورقی `Source=his` کهنه؛ ماتریس TC-ADM-32…35؛ SMK-API-ADM-35.
+
+## ۱۴۰۵/۰۹/۲۵ — موج ۱ HIS فقط‌خواندنی (اسناد همراه کد)
+
+- reality-map / UC-ADM-32·33 / process-changelog / server-deploy: منبع SQL در برابر seed، ExternalId مرکب، بنر Apply.
+
+## ۱۴۰۵/۰۹/۲۴ — سند reality-map ویوهای HIS + هم‌ترازی ارجاع‌ها
+
+- سند جدید [`integration-his-view-reality-map.md`](integration-his-view-reality-map.md) و [`future/his-reception-emr.md`](../processes/future/his-reception-emr.md).
+- جدول وضعیت تحویل و اصلاح §۱ بیماران در [`integration-data-request-his-pacs.md`](integration-data-request-his-pacs.md) (پذیرش در برابر بیمار پایدار؛ حذف جملهٔ کهنهٔ «اعمال به رستر از HIS»).
+- پیوست glossary 2.2، یادداشت UC-ADM-03/04/33/35، ایندکس‌ها، بدهی تست ADM-32…35.
+- تصمیم فرایندی در [`process-changelog.md`](process-changelog.md) همان تاریخ.
+- > **بازنویسی موج ۲:** بدهی تست ADM-32…35 در Unit بسته شد؛ Apply=Enrich-only.
+
 ## ۱۴۰۵/۰۹/۱۹ — بازنویسی مخاطب‌محور اسناد یکپارچه‌سازی HIS/PACS
 
 - سه سند `integration-*` طوری بازنویسی شد که برای تیم بیمارستان خوانا باشد: هر موضوع فقط هدف، فیلتر ارسالی ما، خروجی درخواستی.

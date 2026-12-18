@@ -42,7 +42,7 @@ public sealed class UcAdm18_FormPackageIoTests
         Assert.Contains("CA_PKG_TEST", imported.Codes);
 
         var exported = await forms.ExportPackageAsync(clinicId);
-        Assert.Equal(2, exported.SchemaVersion);
+        Assert.Equal(3, exported.SchemaVersion);
         var form = Assert.Single(exported.Forms);
         Assert.Equal("CA_PKG_TEST", form.Code);
         Assert.Contains("ageMin", form.TargetAudienceJson);
@@ -68,6 +68,19 @@ public sealed class UcAdm18_FormPackageIoTests
         var result = await forms.ImportPackageExcelAsync(clinic2, stream);
         Assert.Equal(1, result.ImportedForms);
         Assert.Contains("CA_XLSX", result.Codes);
+    }
+
+    [Fact]
+    [Trait("UC", "UC-ADM-18")]
+    public async Task UC_ADM_18_HappyPath_ImportSchemaVersion3()
+    {
+        var h = new ServiceHarness();
+        var clinicId = h.SeedClinic();
+        var forms = h.CreateFormService();
+        var pkg = new FormPackageDto(3, SamplePackage("CA_PKG_V3").Forms);
+
+        var imported = await forms.ImportPackageAsync(clinicId, pkg);
+        Assert.Equal(1, imported.ImportedForms);
     }
 
     [Fact]

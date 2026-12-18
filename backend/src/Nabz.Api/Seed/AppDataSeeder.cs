@@ -79,27 +79,29 @@ public sealed class AppDataSeeder(NabzDbContext db, IFormService forms, IClinica
 
     // کلید هویت Owner = کدملی؛ موبایل می‌تواند با بیمار دیگر مشترک باشد (دو Person، یک Mobile)
     const string ownerNid = "0012345679";
-    var ownerPerson = await EnsurePersonAsync("09123458910", ownerNid, "مریم‌السادات", "تابش", "زن",
+    // حساب‌های seed مثل کاربر واقعی: نام + نام‌خانوادگی «تستی» (نقش از UserRole می‌آید، نه از نام)
+    var ownerPerson = await EnsurePersonAsync("09123458910", ownerNid, "مریم", "تستی", "زن",
         new DateOnly(1983, 3, 21), ct);
     var owner = await EnsureUserAsync(ownerPerson, ct);
     if (!await db.UserRoleAssignments.AnyAsync(r => r.UserId == owner.Id && r.Role == AppRole.Owner))
         db.UserRoleAssignments.Add(new UserRoleAssignment { UserId = owner.Id, Role = AppRole.Owner });
 
-    var adminPerson = await EnsurePersonAsync("09120000001", null, "ادمین", "کلینیک", null, null, ct);
+    var adminPerson = await EnsurePersonAsync("09120000001", null, "نیما", "تستی", null, null, ct);
     var admin = await EnsureUserAsync(adminPerson, ct);
     if (!await db.UserRoleAssignments.AnyAsync(r => r.UserId == admin.Id && r.Role == AppRole.Admin))
         db.UserRoleAssignments.Add(new UserRoleAssignment { UserId = admin.Id, Role = AppRole.Admin });
 
-    var docPerson = await EnsurePersonAsync("09120000002", null, "پزشک", "نمونه", null, null, ct);
-    var doc = await EnsureUserAsync(docPerson, ct);
-    if (!await db.UserRoleAssignments.AnyAsync(r => r.UserId == doc.Id && r.Role == AppRole.Specialist))
-        db.UserRoleAssignments.Add(new UserRoleAssignment { UserId = doc.Id, Role = AppRole.Specialist });
-    // دمو: تخصص قلب برای affinity صف visit_ecg/echo/exercise
-    if (string.IsNullOrWhiteSpace(doc.SpecialtyCode))
-    {
-        doc.SpecialtyCode = "cardio";
-        doc.UpdatedAt = DateTime.UtcNow;
-    }
+    // متخصصان تستی برای UC-SPC-20: مرتبط مردان (gp/cardio) + غیرمرتبط/زنان (gyn)
+    await EnsureSeedSpecialistAsync("09120000002", "سارا", "تستی", "cardio", ct);
+    await EnsureSeedSpecialistAsync("09120000003", "کامران", "تستی", "gp", ct);
+    await EnsureSeedSpecialistAsync("09120000004", "بهرام", "تستی", "cardio", ct);
+    await EnsureSeedSpecialistAsync("09120000005", "نازنین", "تستی", "gyn", ct);
+
+    // پذیرش تستی — JWT Reception برای ops روز
+    var receptionPerson = await EnsurePersonAsync("09120000006", null, "لیلا", "تستی", null, null, ct);
+    var reception = await EnsureUserAsync(receptionPerson, ct);
+    if (!await db.UserRoleAssignments.AnyAsync(r => r.UserId == reception.Id && r.Role == AppRole.Reception))
+        db.UserRoleAssignments.Add(new UserRoleAssignment { UserId = reception.Id, Role = AppRole.Reception });
 
     // ادمین کل: فقط Person بدون NID روی موبایل قفل؛ نه اولین Person (ممکن است بیمار باشد)
     await EnsurePlatformAdminAsync(ct);
@@ -127,7 +129,7 @@ public sealed class AppDataSeeder(NabzDbContext db, IFormService forms, IClinica
     // بیمار دوم با همان موبایل — مسیر OTP چندکدملی (Person جدا، Mobile مشترک)
     const string sharedPhone = "09123458910";
     const string secondNid = "0012345687";
-    var owner2Person = await EnsurePersonAsync(sharedPhone, secondNid, "علی", "هم‌شماره", "مرد",
+    var owner2Person = await EnsurePersonAsync(sharedPhone, secondNid, "علی", "تستی", "مرد",
         new DateOnly(1990, 5, 1), ct);
     var owner2User = await EnsureUserAsync(owner2Person, ct);
     if (!await db.UserRoleAssignments.AnyAsync(r => r.UserId == owner2User.Id && r.Role == AppRole.Owner))
@@ -174,7 +176,7 @@ public sealed class AppDataSeeder(NabzDbContext db, IFormService forms, IClinica
         await db.SaveChangesAsync(ct);
     }
 
-    var supPerson = await EnsurePersonAsync(supervisorMobile, null, "ناظر", "سازمانی نمونه", null, null, ct);
+    var supPerson = await EnsurePersonAsync(supervisorMobile, null, "رضا", "تستی", null, null, ct);
     // ۱:۱ قرارداد↔ناظر؛ گارد فقط روی ContractId — نه PersonId (Person بدون NID قبلاً هر استارت عوض می‌شد)
     const string supervisorTitle = "نماینده و ناظر سلامت سازمان";
     var existingSup = await db.ContractSupervisors.FirstOrDefaultAsync(s => s.ContractId == demoContract.Id, ct);
@@ -404,7 +406,7 @@ public sealed class AppDataSeeder(NabzDbContext db, IFormService forms, IClinica
 
     // عضو آمادهٔ admit (بدون بیمار لینک‌شده در حالت اولیه)
   const string admitDemoNid = "0011223340";
-    var admitPerson = await EnsurePersonAsync("09121112233", admitDemoNid, "عضو", "نمونه قرارداد", "مرد",
+    var admitPerson = await EnsurePersonAsync("09121112233", admitDemoNid, "حامد", "تستی", "مرد",
         new DateOnly(1987, 6, 15), ct);
     if (!await db.ContractMembers.AnyAsync(m => m.ContractId == demoContract.Id && m.PersonId == admitPerson.Id))
     {
@@ -426,6 +428,59 @@ public sealed class AppDataSeeder(NabzDbContext db, IFormService forms, IClinica
 
     // wipe + چهار قالب سازمانی و قوانین جنسیت×سن
     await SeedCorporatePathwaysAsync(ct);
+    // UC-ADM-48 — بیماران IntakeCompleted بدون Submitted پیش‌پذیرش → اعلان Admin/Platform
+    await EnsurePreadmitMissingStaffNoticesAsync(ct);
+    }
+
+    /// <summary>
+    /// اگر Intake تکمیل ولی پاسخ Submitted پیش‌پذیرش نیست، اعلان باز برای ادمین کلینیک/کل بساز (idempotent).
+    /// </summary>
+    private async Task EnsurePreadmitMissingStaffNoticesAsync(CancellationToken ct)
+    {
+        const string kind = StaffNoticeKinds.PreadmitSummaryMissing;
+        const string title = "خلاصه پیش‌پذیرش در پرونده نیست";
+        const string bodyCore =
+            "خلاصه پرسشنامه پیش‌پذیرش در وضعیت تحلیل اولیه بوده و در پرونده نیست.";
+
+        var completed = await db.Patients.AsNoTracking()
+            .Include(p => p.Person)
+            .Where(p => p.IntakeCompleted)
+            .ToListAsync(ct);
+        if (completed.Count == 0) return;
+
+        var patientIds = completed.Select(p => p.Id).ToList();
+        var submittedIds = await db.FormResponses.AsNoTracking()
+            .Where(r => patientIds.Contains(r.PatientId)
+                        && r.Status == FormResponseStatus.Submitted
+                        && r.AuthorUserId == null
+                        && r.VisitId == null)
+            .Select(r => r.PatientId)
+            .Distinct()
+            .ToListAsync(ct);
+        var submittedSet = submittedIds.ToHashSet();
+
+        var openPatientIds = await db.StaffNotices.AsNoTracking()
+            .Where(n => n.Kind == kind && !n.Acknowledged && n.PatientId != null)
+            .Select(n => n.PatientId!.Value)
+            .ToListAsync(ct);
+        var openSet = openPatientIds.ToHashSet();
+
+        foreach (var p in completed)
+        {
+            if (submittedSet.Contains(p.Id) || openSet.Contains(p.Id)) continue;
+            var name = PersonName.Display(p.Person?.FirstName, p.Person?.LastName);
+            db.StaffNotices.Add(new StaffNotice
+            {
+                ClinicId = p.ClinicId,
+                PatientId = p.Id,
+                Kind = kind,
+                Title = title,
+                Body = $"{name}: {bodyCore}",
+                AudienceRoles = "Admin,Platform",
+            });
+        }
+
+        await db.SaveChangesAsync(ct);
     }
 
     private async Task SeedCorporatePathwaysAsync(CancellationToken ct)
@@ -720,6 +775,25 @@ public sealed class AppDataSeeder(NabzDbContext db, IFormService forms, IClinica
         return user;
     }
 
+    /// <summary>پزشک seed: نام واقعی + تستی + SpecialtyCode پایدار برای affinity صف.</summary>
+    private async Task EnsureSeedSpecialistAsync(
+        string mobile,
+        string firstName,
+        string lastName,
+        string specialtyCode,
+        CancellationToken ct)
+    {
+        var person = await EnsurePersonAsync(mobile, null, firstName, lastName, null, null, ct);
+        var user = await EnsureUserAsync(person, ct);
+        if (!await db.UserRoleAssignments.AnyAsync(r => r.UserId == user.Id && r.Role == AppRole.Specialist, ct))
+            db.UserRoleAssignments.Add(new UserRoleAssignment { UserId = user.Id, Role = AppRole.Specialist });
+        if (!string.Equals(user.SpecialtyCode, specialtyCode, StringComparison.Ordinal))
+        {
+            user.SpecialtyCode = specialtyCode;
+            user.UpdatedAt = DateTime.UtcNow;
+        }
+    }
+
     private async Task EnsureReportTemplatesAsync(CancellationToken ct)
     {
         // قالب نمونه Published تا پزشک بدون ساخت دستی ادمین بتواند UC-SPC-14 را دمو کند
@@ -727,43 +801,52 @@ public sealed class AppDataSeeder(NabzDbContext db, IFormService forms, IClinica
             ?? await db.Clinics.FirstOrDefaultAsync(ct);
         if (clinic is null) return;
 
-        // emr-basic فقط-اگر-غایب؛ برای clinical از ردیف جدا emr-basic-v2 استفاده می‌شود
-        const string code = "emr-basic";
-        if (!await db.ReportTemplates.AnyAsync(t => t.ClinicId == clinic.Id && t.Code == code, ct))
+        // هویت بیمار در letterhead فرانت؛ جدول فقط سؤال/مقدار (بدون کد خام)
+        const string basicJson =
+            """
+            {"version":1,"parameters":[{"name":"patientId","type":"guid","required":true}],"dataSources":[{"key":"profile","sourceId":"patient.profile"},{"key":"flags","sourceId":"patient.intake_flags"},{"key":"forms","sourceId":"patient.form_responses"},{"key":"docs","sourceId":"patient.documents_meta"}],"blocks":[{"id":"hdr","type":"text_template","title":"سربرگ","template":"وضعیت پیش‌پذیرش: {{flags.intakeCompleted}}"},{"id":"ans","type":"table","title":"پیش‌پذیرش","binding":"forms.answers","columns":[{"key":"label","header":"سؤال"},{"key":"value","header":"مقدار"}]},{"id":"docchart","type":"chart","title":"مدارک پرونده","chartType":"bar","seriesBinding":"docs.chart"},{"id":"ai","type":"ai_summary_stub","label":"خلاصهٔ هوشمند","piiPolicy":"deny"}]}
+            """;
+        const string clinicalJson =
+            """
+            {"version":1,"parameters":[{"name":"patientId","type":"guid","required":true},{"name":"visitId","type":"guid","required":false}],"dataSources":[{"key":"profile","sourceId":"patient.profile"},{"key":"flags","sourceId":"patient.intake_flags"},{"key":"forms","sourceId":"patient.form_responses"},{"key":"clinical","sourceId":"patient.clinical_form_responses"},{"key":"visitMeta","sourceId":"patient.open_visit_meta"},{"key":"docs","sourceId":"patient.documents_meta"}],"blocks":[{"id":"hdr","type":"text_template","title":"سربرگ","template":"وضعیت پیش‌پذیرش: {{flags.intakeCompleted}}"},{"id":"ans","type":"table","title":"پیش‌پذیرش","binding":"forms.answers","columns":[{"key":"label","header":"سؤال"},{"key":"value","header":"مقدار"}]},{"id":"clin","type":"table","title":"یافته‌های ویزیت","binding":"clinical.answers","columns":[{"key":"label","header":"سؤال"},{"key":"value","header":"مقدار"}]},{"id":"docchart","type":"chart","title":"مدارک پرونده","chartType":"bar","seriesBinding":"docs.chart"},{"id":"ai","type":"ai_summary_stub","label":"خلاصهٔ هوشمند","piiPolicy":"deny"}]}
+            """;
+
+        await UpsertSeedReportTemplateAsync(clinic.Id, "emr-basic", "گزارش پایه EMR", basicJson, ct);
+        await UpsertSeedReportTemplateAsync(clinic.Id, "emr-basic-v2", "گزارش EMR با یافتهٔ ویزیت", clinicalJson, ct);
+    }
+
+    /// <summary>ایجاد یا به‌روزرسانی قالب seed (فقط CreatedByActor=seed) برای هم‌ترازی ظاهر بالینی.</summary>
+    private async Task UpsertSeedReportTemplateAsync(
+        Guid clinicId,
+        string code,
+        string title,
+        string definitionJson,
+        CancellationToken ct)
+    {
+        var existing = await db.ReportTemplates.FirstOrDefaultAsync(t => t.ClinicId == clinicId && t.Code == code, ct);
+        if (existing is null)
         {
             db.ReportTemplates.Add(new ReportTemplate
             {
-                ClinicId = clinic.Id,
+                ClinicId = clinicId,
                 Code = code,
-                Title = "گزارش پایه EMR",
+                Title = title,
                 Version = 1,
                 Status = ReportTemplateStatus.Published,
                 CreatedByActor = "seed",
-                DefinitionJson =
-                    """
-                    {"version":1,"parameters":[{"name":"patientId","type":"guid","required":true}],"dataSources":[{"key":"profile","sourceId":"patient.profile"},{"key":"flags","sourceId":"patient.intake_flags"},{"key":"forms","sourceId":"patient.form_responses"},{"key":"docs","sourceId":"patient.documents_meta"}],"blocks":[{"id":"hdr","type":"text_template","title":"سربرگ","template":"بیمار: {{profile.fullName}} — پیش‌پذیرش: {{flags.intakeCompleted}}"},{"id":"ans","type":"table","title":"پاسخ‌ها","binding":"forms.answers","columns":[{"key":"itemCode","header":"کد"},{"key":"label","header":"سؤال"},{"key":"value","header":"مقدار"}]},{"id":"docchart","type":"chart","title":"مدارک","chartType":"bar","seriesBinding":"docs.chart"},{"id":"ai","type":"ai_summary_stub","label":"خلاصهٔ هوشمند (غیرفعال — غیرقطعی)","piiPolicy":"deny"}]}
-                    """
+                DefinitionJson = definitionJson
             });
+            return;
         }
 
-        // قالب با منبع بالینی — جدا از emr-basic تا DBهای موجود بدون مهاجرت دستی هم seed بگیرند
-        const string clinicalCode = "emr-basic-v2";
-        if (await db.ReportTemplates.AnyAsync(t => t.ClinicId == clinic.Id && t.Code == clinicalCode, ct))
+        // قالب دستی ادمین را بازنویسی نکن
+        if (!string.Equals(existing.CreatedByActor, "seed", StringComparison.OrdinalIgnoreCase))
             return;
 
-        db.ReportTemplates.Add(new ReportTemplate
-        {
-            ClinicId = clinic.Id,
-            Code = clinicalCode,
-            Title = "گزارش EMR با پاسخ بالینی",
-            Version = 1,
-            Status = ReportTemplateStatus.Published,
-            CreatedByActor = "seed",
-            DefinitionJson =
-                """
-                {"version":1,"parameters":[{"name":"patientId","type":"guid","required":true},{"name":"visitId","type":"guid","required":false}],"dataSources":[{"key":"profile","sourceId":"patient.profile"},{"key":"flags","sourceId":"patient.intake_flags"},{"key":"forms","sourceId":"patient.form_responses"},{"key":"clinical","sourceId":"patient.clinical_form_responses"},{"key":"visitMeta","sourceId":"patient.open_visit_meta"},{"key":"docs","sourceId":"patient.documents_meta"}],"blocks":[{"id":"hdr","type":"text_template","title":"سربرگ","template":"بیمار: {{profile.fullName}} — پیش‌پذیرش: {{flags.intakeCompleted}}"},{"id":"ans","type":"table","title":"پاسخ پیش‌پذیرش","binding":"forms.answers","columns":[{"key":"itemCode","header":"کد"},{"key":"label","header":"سؤال"},{"key":"value","header":"مقدار"}]},{"id":"clin","type":"table","title":"پاسخ بالینی ویزیت","binding":"clinical.answers","columns":[{"key":"itemCode","header":"کد"},{"key":"label","header":"سؤال"},{"key":"value","header":"مقدار"}]},{"id":"docchart","type":"chart","title":"مدارک","chartType":"bar","seriesBinding":"docs.chart"},{"id":"ai","type":"ai_summary_stub","label":"خلاصهٔ هوشمند (غیرفعال — غیرقطعی)","piiPolicy":"deny"}]}
-                """
-        });
+        existing.Title = title;
+        existing.DefinitionJson = definitionJson;
+        existing.Status = ReportTemplateStatus.Published;
+        existing.UpdatedAt = DateTime.UtcNow;
     }
 
     private async Task EnsureSmsCampaignTemplatesAsync(CancellationToken ct)
@@ -811,20 +894,19 @@ public sealed class AppDataSeeder(NabzDbContext db, IFormService forms, IClinica
         var clinic = await db.Clinics.FirstOrDefaultAsync(c => c.IsCurrentTenant, ct);
         if (clinic is null) return;
 
-        // فقط PreAdmit — فرم بالینی هم‌کد نباید seed پیش‌پذیرش را کوتاه کند
-        var maleExists = await db.FormDefinitions.AnyAsync(f =>
-            f.ClinicId == clinic.Id && f.Kind == FormKind.PreAdmit && f.Code == "cancer_screening_male_v02", ct);
-        var femaleExists = await db.FormDefinitions.AnyAsync(f =>
-            f.ClinicId == clinic.Id && f.Kind == FormKind.PreAdmit && f.Code == "cancer_screening_female_v02", ct);
-        if (maleExists && femaleExists)
+        // idempotent روی Active pointer — import دیگر insert-only است و نباید هر استارت نسخه بسازد
+        var maleActive = await db.FormChannelPointers.AnyAsync(p =>
+            p.ClinicId == clinic.Id && p.Kind == FormKind.PreAdmit
+            && p.Code == "cancer_screening_male_v02" && p.ActiveFormDefinitionId != null, ct);
+        var femaleActive = await db.FormChannelPointers.AnyAsync(p =>
+            p.ClinicId == clinic.Id && p.Kind == FormKind.PreAdmit
+            && p.Code == "cancer_screening_female_v02" && p.ActiveFormDefinitionId != null, ct);
+        if (maleActive && femaleActive)
         {
-            var maleItems = await db.FormItems.CountAsync(i =>
-                i.Form.ClinicId == clinic.Id && i.Form.Kind == FormKind.PreAdmit && i.Form.Code == "cancer_screening_male_v02", ct);
-            // delta: بدون *_BASE_residence دوباره ImportPackage (upsert) اجرا می‌شود
             var hasResidence = await db.FormItems.AnyAsync(i =>
                 i.Form.ClinicId == clinic.Id && i.Form.Kind == FormKind.PreAdmit &&
                 (i.Code == "CA_M_BASE_residence" || i.Code == "CA_F_BASE_residence"), ct);
-            if (maleItems > 10 && hasResidence) return;
+            if (hasResidence) return;
         }
 
         var path = Path.Combine(AppContext.BaseDirectory, "SeedData", "form-catalog.seed.json");
@@ -842,16 +924,15 @@ public sealed class AppDataSeeder(NabzDbContext db, IFormService forms, IClinica
         var clinic = await db.Clinics.FirstOrDefaultAsync(c => c.IsCurrentTenant, ct);
         if (clinic is null) return;
 
-        // قالب‌های ویزیت عدل — Kind=Clinical؛ جدا از پکیج پیش‌پذیرش
-        var healthExists = await db.FormDefinitions.AnyAsync(f =>
-            f.ClinicId == clinic.Id && f.Kind == FormKind.Clinical && f.Code == "visit_health_v1"
-            && f.OwnerUserId == null, ct);
-        if (healthExists)
+        // Active pointer برای visit_health_v1 = کاتالوگ بالینی seed شده
+        var healthActive = await db.FormChannelPointers.AnyAsync(p =>
+            p.ClinicId == clinic.Id && p.Kind == FormKind.Clinical
+            && p.Code == "visit_health_v1" && p.ActiveFormDefinitionId != null, ct);
+        if (healthActive)
         {
             var healthItems = await db.FormItems.CountAsync(i =>
                 i.Form.ClinicId == clinic.Id && i.Form.Kind == FormKind.Clinical
                 && i.Form.Code == "visit_health_v1", ct);
-            // delta: اگر کاتالوگ ناقص بود دوباره Import
             if (healthItems > 50) return;
         }
 

@@ -4,8 +4,10 @@
  Parent Dependencies: api/http, api/evidence, mock-platform defaults
  */
 
-import { fetchClinicContracts } from "@/lib/api/contracts";
+import { fetchClinicContracts, fetchContractMembersAll } from "@/lib/api/contracts";
 import type { ApiClinicDto } from "@/lib/api/clinics";
+import { searchPatients } from "@/lib/api/patients";
+import { mapApiPatientToStub } from "@/lib/specialist-patient-map";
 import {
   fetchFraudCaptureConfig,
   getFraudSessionDetail,
@@ -25,10 +27,13 @@ import { DEFAULT_OSM_LOCAL, DEFAULT_PLATFORM_SETTINGS } from "@/lib/mock-platfor
 import type {
   ClinicSnapshot,
   CorporateContract,
+  ContractMember,
   FormDefinition,
   FraudCaptureSession,
   FraudReviewStatus,
+  StaffNoticeDto,
   PathwayDto,
+  PatientFullDto,
   RoomDto,
   GpsPoint,
   PlatformSettings,
@@ -37,6 +42,48 @@ import type {
   UserPhotoKind,
   UserPhotoRecord,
 } from "@/types/clinic";
+
+/** اسکلت پرونده از عضو قرارداد — برای فهرست پذیرش حتی بدون مراجعه امروز */
+function patientStubFromContractMember(m: ContractMember, clinicId: string): PatientFullDto {
+  const serverId = m.linkedPatientServerId?.trim() || undefined;
+  return {
+    id: m.linkedPatientId ?? (serverId ? guidToNumericId(serverId) : guidToNumericId(m.serverId || m.nationalId)),
+    serverId,
+    clinicId,
+    qrToken: "",
+    fullName: m.fullName,
+    firstName: m.firstName,
+    lastName: m.lastName,
+    fatherName: m.fatherName ?? null,
+    nationalId: m.nationalId,
+    age: m.age ?? 0,
+    birthDate: m.birthDate,
+    gender: m.gender,
+    maritalStatus: m.maritalStatus ?? null,
+    phone: m.phone,
+    pathwayTitle: m.assignedPathwayTitle || "",
+    scheduledVisitDate: m.scheduledDate || m.scheduledVisitDate || null,
+    checkInTime: new Date().toISOString(),
+    completedAt: null,
+    intakeCompleted: Boolean(m.intakeCompleted),
+    medications: [],
+    surgeries: [],
+    familyHistory: [],
+    allergies: [],
+    recentConditions: [],
+    intakeAnswers: {},
+    formResponses: [],
+    autoOpenWayfinding: false,
+    journeyIntroSeen: Boolean(m.intakeCompleted),
+    stations: [],
+    clinicalNotes: [],
+    clinicalChartSummaries: [],
+    openClinicalVisitId: null,
+    paraclinicResults: [],
+    alerts: [],
+    intakeDocuments: [],
+  };
+}
 
 interface ApiPlatformSettingsDto {
   brandName: string;
@@ -326,6 +373,7 @@ interface ApiUserDto {
 function mapApiRoleToPrimary(roles: string[]): PlatformState["users"][number]["primaryRole"] {
   if (roles.includes("Platform")) return "platform";
   if (roles.includes("Admin")) return "clinic_admin";
+  if (roles.includes("Reception")) return "staff";
   if (roles.includes("Specialist")) return "staff";
   if (roles.includes("Supervisor")) return "supervisor";
   return "patient";
@@ -374,7 +422,10 @@ export async function loadWorkspaceSnapshot(): Promise<ClinicSnapshot> {
   const canListUsers = meRoles.includes("Admin") || meRoles.includes("Platform");
   // ادمین کل هم برای دراپ‌داون ناظر در مدیریت کاربران به فهرست قراردادها نیاز دارد
   const canListContracts =
-    meRoles.includes("Admin") || meRoles.includes("Supervisor") || meRoles.includes("Platform");
+    meRoles.includes("Admin") ||
+    meRoles.includes("Supervisor") ||
+    meRoles.includes("Platform") ||
+    meRoles.includes("Reception");
 
   if (canListUsers) {
     try {
@@ -392,6 +443,9 @@ export async function loadWorkspaceSnapshot(): Promise<ClinicSnapshot> {
   let forms: FormDefinition[] = [];
   let pathways: PathwayDto[] = [];
   let pathwayLibrary: PathwayDto[] = [];
+  let patients: PatientFullDto[] = [];
+  const canListPatients =
+    meRoles.includes("Reception") || meRoles.includes("Admin") || meRoles.includes("Platform");
   if (clinic?.id) {
     if (canListContracts) {
       try {
@@ -401,6 +455,49 @@ export async function loadWorkspaceSnapshot(): Promise<ClinicSnapshot> {
       } catch {
         /* نادیده */
       }
+    }
+    // پذیرش/ادمین: اعضای همهٔ قراردادها + بیماران کلینیک (حتی بدون نوبت امروز)
+    if (canListPatients) {
+      if (canListContracts && contracts.length > 0) {
+        await Promise.all(
+          contracts.map(async (c) => {
+            if (!c.serverId) return;
+            try {
+              c.members = await fetchContractMembersAll(c.serverId);
+            } catch {
+              c.members = [];
+            }
+          })
+        );
+      }
+      const byKey = new Map<string, PatientFullDto>();
+      for (const c of contracts) {
+        for (const m of c.members) {
+          const stub = patientStubFromContractMember(m, clinic.id);
+          const key =
+            stub.serverId ||
+            (m.nationalId ? `nid:${m.nationalId}` : `member:${m.serverId || m.id}`);
+          if (!byKey.has(key)) byKey.set(key, stub);
+        }
+      }
+      try {
+        const rows = await searchPatients(clinic.id, null, 100);
+        for (const r of rows) {
+          const stub = {
+            ...mapApiPatientToStub(r),
+            clinicId: clinic.id,
+            scheduledVisitDate: r.scheduledVisitDate
+              ? String(r.scheduledVisitDate).slice(0, 10)
+              : null,
+          };
+          const nidKey = r.nationalId ? `nid:${r.nationalId}` : "";
+          if (nidKey && byKey.has(nidKey)) byKey.delete(nidKey);
+          byKey.set(stub.serverId || nidKey || stub.id.toString(), stub);
+        }
+      } catch {
+        /* اعضای قرارداد کافی است */
+      }
+      patients = [...byKey.values()];
     }
     try {
       forms = await fetchClinicForms(clinic.id);
@@ -482,6 +579,27 @@ export async function loadWorkspaceSnapshot(): Promise<ClinicSnapshot> {
     }
   }
 
+  // UC-ADM-48 / UC-PLT-19 — زنگ هدر برای خلاصه پیش‌پذیرش غایب و اعلان‌های مشابه
+  let staffNotices: StaffNoticeDto[] = [];
+  if (meRoles.includes("Admin") || meRoles.includes("Platform")) {
+    try {
+      const rows = await apiFetch<StaffNoticeDto[]>("/api/staff-notices?acknowledged=false&take=50");
+      staffNotices = (rows ?? []).map((r) => ({
+        id: r.id,
+        at: r.at,
+        clinicId: r.clinicId ?? null,
+        patientId: r.patientId ?? null,
+        kind: r.kind,
+        title: r.title,
+        body: r.body,
+        audienceRoles: r.audienceRoles,
+        acknowledged: r.acknowledged,
+      }));
+    } catch {
+      staffNotices = [];
+    }
+  }
+
   const clinicLat = clinic?.latitude ?? 35.7219;
   const clinicLon = clinic?.longitude ?? 51.3347;
   const clinicAddress =
@@ -501,10 +619,11 @@ export async function loadWorkspaceSnapshot(): Promise<ClinicSnapshot> {
     links: [],
     pathways,
     staff: [],
-    patients: [],
+    patients,
     contracts,
     forms,
     platform,
+    staffNotices,
     serverTime: new Date().toISOString(),
   };
 }

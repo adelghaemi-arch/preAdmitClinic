@@ -15,9 +15,9 @@
 | UC-ADM-06 | پیامک دعوت فردی / گروهی (انتخاب قالب پلتفرم) | `SEND_CONTRACT_BULK_SMS` |
 | UC-ADM-07 | به‌روزرسانی قیف onboarding | `UPDATE_MEMBER_ONBOARDING` |
 | UC-ADM-08 | ثبت بیمار عضو قرارداد در سیستم | `ADMIT_CONTRACT_MEMBER_TO_CLINIC` |
-| UC-ADM-09 | ایجاد/ویرایش فرم پیش‌پذیرش | `UPSERT_FORM` |
-| UC-ADM-10 | انتشار فرم | `PUBLISH_FORM` |
-| UC-ADM-11 | مرتب‌سازی آیتم فرم | `REORDER_FORM_ITEMS` |
+| UC-ADM-09 | ایجاد/ویرایش فرم پیش‌پذیرش (فقط Draft) | `POST /api/forms` · `PUT …/structure` |
+| UC-ADM-10 | انتشار فرم (+ Active اختیاری) | `POST /api/forms/{id}/publish?setActive=` |
+| UC-ADM-11 | مرتب‌سازی آیتم فرم (فقط Draft) | `POST /api/forms/{id}/reorder-items` |
 | UC-ADM-12 | مانیتور کلیات بیماران و قیف | خواندن |
 | UC-ADM-13 | مشاهده وضعیت پیش‌پذیرش (+شرح) | `GET /api/patients/{id}/intake-status` |
 | UC-ADM-14 | ریست محیط دمو (سرور) | ریست فکتوری پلتفرم / re-seed (غیر-prod) |
@@ -25,8 +25,11 @@
 | UC-ADM-15 | فهرست کاربران کلینیک | `GET api/users` / خواندن snapshot (بدون نقش platform) |
 | UC-ADM-16 | ایجاد/ویرایش کاربر | `UPSERT_USER` / `PLATFORM_UPSERT_USER` |
 | UC-ADM-17 | فعال/غیرفعال کاربر | `SET_USER_ACTIVE` / `PLATFORM_SET_USER_ACTIVE` |
-| UC-ADM-18 | خروجی/ورود بسته پرسشنامه | `GET/POST /api/forms/package` ، `…/package.xlsx` |
-| UC-ADM-19 | کاتالوگ ماتریس سرطان (seed + مخاطب) | seed `cancer_screening_*_v02`؛ `GET /api/forms/structures` |
+| UC-ADM-18 | خروجی/ورود بسته پرسشنامه (schemaVersion 3) | `GET/POST /api/forms/package` ، `…/package.xlsx` |
+| UC-ADM-19 | کاتالوگ ماتریس سرطان (seed + مخاطب Active) | seed `cancer_screening_*_v02`؛ `GET /api/forms/structures?channel=active` |
+| UC-ADM-45 | نسخه‌بندی فرم + SetActive / SetPreview | `POST …/fork` · `PUT /api/forms/channels/{code}` |
+| UC-ADM-46 | ویرایشگر JSON + پیش‌نمایش + اعمال | `POST …/structure-from-json` · FormJsonStudio |
+| UC-ADM-47 | بسته JSON فرم بالینی | `GET/POST /api/clinical-forms/package` |
 | UC-ADM-21 | تنظیم نام، لوکیشن، پشتیبانی، لوگو و سامانه پیامک | `PUT /api/clinics/current` · `POST /api/clinics/current/logo` / `UPDATE_CLINIC_PROFILE` · `SET_CLINIC_LOGO` |
 | UC-ADM-22 | ویرایش مشخصات پایه قرارداد + لوگوی شریک | `UPDATE_CONTRACT` · `SET_CONTRACT_PARTNER_LOGO` / `PUT /api/contracts/{id}` · `POST …/partner-logo` |
 | UC-ADM-23 | تست / شبیه‌ساز ارسال پیامک | `POST /api/clinics/current/sms/test` |
@@ -40,7 +43,17 @@
 | UC-ADM-31 | ست تخصص پزشک برای صف بالینی | `POST /api/users` · `specialtyCode` |
 | UC-ADM-32 | همگام‌سازی کاتالوگ بیمه HIS | `POST /api/clinics/{clinicId}/his-insurances/sync` · `GET …/his-insurances` |
 | UC-ADM-33 | همگام بیماران HIS → staging | `POST /api/contracts/{id}/members/sync-from-his-insurance` |
-| UC-ADM-35 | اعمال staging کامل به رستر قرارداد | `POST /api/contracts/{id}/his-patients/apply` |
+| UC-ADM-35 | reconciliation چهارسطل + Enrich عضو موجود | `GET …/his-reconciliation` · `POST …/his-patients/apply` · `LIST_HIS_RECONCILIATION` · `APPLY_HIS_PATIENTS` |
+| UC-ADM-36 | همگام/فهرست مراجعات HIS (HisReception) | `POST …/his-receptions/sync` · `GET …/his-receptions` · `SYNC_HIS_RECEPTIONS` · `LIST_HIS_RECEPTIONS` |
+| UC-ADM-37 | تاریخچه مراجعات HIS روی عضو/پرونده ادمین | `GET /api/patients/{id}/his-receptions` · مودال ویرایش عضو |
+| UC-ADM-38 | همگام/فهرست کاتالوگ فقط‌خواندنی HIS | `POST/GET /api/clinics/{id}/his-catalog` · هاب ادمین |
+| UC-ADM-39 | sync/list نتیجهٔ مراجعه HIS (seed تا ویو غایب) | `…/his-catalog/reception-results` · تب بیمارستان |
+| UC-ADM-40 | سقف نوبت روزانه قرارداد | `PUT/GET …/day-quotas` |
+| UC-ADM-41 | پین / توزیع خودکار نوبت روز | `PUT …/members/{id}/pin-date` · `POST …/auto-schedule` |
+| UC-ADM-42 | ساخت itinerary روز از pathway | `POST …/members/{id}/ensure-day-visit` |
+| UC-ADM-43 | KPI تأخیر قیف SMS/مرحله | `GetFunnelStats` · هشدار UI قیف |
+| UC-ADM-44 | اسکلت مطالعات تصویر PACS | `GET /api/pacs/studies` |
+| UC-ADM-48 | اعلان خلاصه پیش‌پذیرش غایب | `GET/POST /api/staff-notices*` · زنگ هدر |
 | UC-ADM-34 | اتصال بعدی قرارداد به بیمه HIS | `PUT /api/contracts/{id}/his-insurance` · `LINK_CONTRACT_HIS_INSURANCE` |
 ---
 
@@ -96,6 +109,8 @@
 - **پس‌شرط موفقیت:** تنظیمات API ذخیره و/یا اعضا همگام شده‌اند
 - **اکشن فنی:** `UPDATE_CONTRACT_API`، `SYNC_CONTRACT_FROM_API`
 
+> **تمایز:** مسیر اصلی رستر سازمانی = **اکسل (UC-ADM-04)**. این UC منبع API جدا (در صورت فعال بودن) است و با تطبیق HIS/کدملی ([reality-map](../../shared/integration-his-view-reality-map.md)) یکی نیست.
+
 #### سناریوی اصلی (موفقیت)
 1. ادمین پارامترهای API را ذخیره می‌کند.
 2. همگام‌سازی را اجرا می‌کند.
@@ -122,6 +137,7 @@
 3. سیستم رکورد عضو قرارداد را می‌سازد (`FatherName` اختیاری روی Person؛ `ScheduledVisitDate` اختیاری روی عضو). اگر پرونده Patient با همان کدملی در کلینیک باشد فقط لینک می‌شود (بدون Patient تکراری).
 4. اگر ستون «گروه» مقدارش **کد مسیر** معتبر همان قرارداد/کاتالوگ باشد → مسیر عضو با `ManualPathwayOverride` ست می‌شود؛ برچسب آزاد (مثل «آقایان 40+») نادیده گرفته می‌شود.
 5. ادمین می‌تواند دعوت SMS یا ثبت در سیستم کلینیک را ادامه دهد.
+6. **تطبیق با HIS جایگزین import نیست:** پس از رستر فایل، تطبیق کدملی با آینهٔ بیمارستان و پنل reconciliation مسیر جداست ([reality-map](../../shared/integration-his-view-reality-map.md)).
 
 #### مسیر جایگزین
 - **2a.** کدملی قبلاً در همان قرارداد هست (یا در همان بچ تکرار شده): ردیف `duplicate`؛ عضو جدید ساخته نمی‌شود. قید یکتای DB روی `(ContractId, PersonId)` و گارد سرویس روی `Person.NationalId` همین را تضمین می‌کند.
@@ -282,17 +298,21 @@
 
 ### UC-ADM-10 — انتشار فرم
 
-- **بازیگر اصلی:** ادمین
+- **بازیگر اصلی:** ادمین / Platform
 - **بازیگر ثانویه:** سلامتجو
-- **هدف:** فعال‌کردن فرم برای پیش‌پذیرش واقعی
-- **پیش‌شرط:** فرم معتبر
-- **پس‌شرط موفقیت:** `published`
-- **اکشن فنی:** `PUBLISH_FORM`
+- **هدف:** انتشار Draft و در صورت تمایل ست کردن Active برای runtime
+- **پیش‌شرط:** فرم Draft معتبر
+- **پس‌شرط موفقیت:** `Published`؛ با `setActive=true` نسخهٔ Active قبلی `Archived` می‌شود
+- **اکشن فنی:** `POST /api/forms/{id}/publish?setActive=`
 
 #### سناریوی اصلی (موفقیت)
-1. ادمین انتشار را می‌زند.
-2. سیستم فرم را published می‌کند.
-3. سلامتجویان همان فرم را در پیش‌پذیرش می‌بینند.
+1. ادمین انتشار را می‌زند (اختیاری با Active).
+2. سیستم Draft را Published می‌کند و در صورت setActive کانال Active را عوض می‌کند.
+3. Owner/Specialist فقط Active را در resolve می‌بینند.
+
+#### Na / Nx
+- **1x.** انتشار غیر-Draft → رد.
+- **Na1.** Publish بدون setActive → Published می‌ماند ولی runtime تا SetActive عوض نمی‌شود.
 
 ---
 
@@ -315,21 +335,70 @@
 
 - **بازیگر اصلی:** ادمین (یا ادمین کل / Platform)
 - **بازیگر ثانویه:** سیستم
-- **هدف:** انتقال کامل تعریف فرم‌ها (بخش، آیتم، مخاطب، visibility) بین محیط‌ها به‌صورت JSON یا Excel
+- **هدف:** انتقال کامل تعریف فرم‌ها (بخش، آیتم، مخاطب، visibility، channel) بین محیط‌ها به‌صورت JSON یا Excel
 - **پیش‌شرط:** نقش Admin یا Platform؛ کلینیک جاری مشخص
-- **پس‌شرط موفقیت:** round-trip بدون از دست رفتن `visibilityRules` و `targetAudience`؛ تعداد فرم‌های واردشده پایدار
+- **پس‌شرط موفقیت:** round-trip schemaVersion **3**؛ import **insert-only** نسخهٔ جدید + ست کانال
 - **اکشن فنی:** `GET/POST /api/forms/package` ، `GET/POST /api/forms/package.xlsx`
 
 #### سناریوی اصلی (موفقیت)
 1. ادمین در سازنده فرم «خروجی JSON» یا «خروجی Excel» می‌زند.
-2. سیستم بستهٔ schemaVersion 2 را برمی‌گرداند / فایل را می‌دهد.
+2. سیستم بستهٔ schemaVersion 3 (Active channel) را برمی‌گرداند.
 3. ادمین همان بسته را وارد می‌کند.
-4. سیستم فرم‌ها را upsert می‌کند و ساختار را هم‌تراز می‌کند.
+4. سیستم نسخهٔ جدید می‌سازد و Active/Preview را از `channel` ست می‌کند.
 
 #### سناریوهای استثنا
 - **1x.** فایل خالی یا multipart بدون فایل؛ درخواست رد می‌شود.
 - **3x.** JSON نامعتبر یا `TargetAudienceJson` / gender نامعتبر؛ خطا با پیام فارسی.
 - **3y.** کد فرم خالی؛ import رد می‌شود.
+- **3z.** schemaVersion پشتیبانی‌نشده → رد.
+
+---
+
+### UC-ADM-45 — نسخه‌بندی فرم + SetActive / SetPreview
+
+- **بازیگر اصلی:** ادمین کلینیک / Platform
+- **هدف:** نگهداری چند نسخهٔ immutable per Code؛ انتخاب Active (runtime) و Preview (فقط ادمین)
+- **پیش‌شرط:** Admin یا Platform؛ فرم موجود
+- **پس‌شرط:** `FormChannelPointer` به‌روز؛ Owner فقط Active می‌بیند
+- **اکشن فنی:** `POST /api/forms/{id}/fork` · `PUT /api/forms/channels/{code}?clinicId=` · `GET …/structures?channel=`
+
+#### سناریوی اصلی
+1. ادمین روی Published، Fork می‌زند → Draft نسخهٔ بعد.
+2. ویرایش Draft و Publish با setActive.
+3. اختیاری Preview را روی Draft/نسخهٔ دیگر می‌گذارد و در UI پیش‌نمایش می‌بیند.
+
+#### Na / Nx
+- **Na1.** ویرایش ساختار Published → 409 / پیام قفل.
+- **Na2.** Owner با `channel=preview` → 403.
+- **Nx1.** SetActive روی غیر-Published → رد.
+
+---
+
+### UC-ADM-46 — ویرایشگر JSON + پیش‌نمایش + اعمال
+
+- **بازیگر اصلی:** ادمین کلینیک / Platform
+- **هدف:** ویرایش سند JSON کامل فرم با Monaco، پیش‌نمایش زنده، اعمال روی Draft
+- **پیش‌شرط:** فرم Draft انتخاب‌شده (یا Fork از Published)
+- **پس‌شرط:** ساختار Draft از سند معتبر جایگزین شده
+- **اکشن فنی:** `POST /api/forms/{id}/structure-from-json` · UI `FormJsonStudio`
+
+#### سناریوی اصلی
+1. ادمین تب JSON را باز می‌کند.
+2. سند را ویرایش/validate می‌کند و پیش‌نمایش را می‌بیند.
+3. اعمال → API ساختار Draft را عوض می‌کند.
+
+#### Na / Nx
+- **1x.** JSON نامعتبر → اعمال غیرفعال / خطا.
+- **2x.** اعمال روی Published بدون Fork → رد.
+
+---
+
+### UC-ADM-47 — بسته JSON فرم بالینی
+
+- **بازیگر اصلی:** ادمین / Platform
+- **هدف:** export/import متقارن با UC-ADM-18 برای `Kind=Clinical`
+- **اکشن فنی:** `GET/POST /api/clinical-forms/package`
+- **پس‌شرط:** insert-only + Active pointer؛ بدون تداخل کد PreAdmit
 
 ---
 
@@ -624,10 +693,10 @@
 
 - **بازیگر اصلی:** ادمین کلینیک (و Platform ⊇ Admin)
 - **بازیگر ثانویه:** سیستم؛ پزشکان کلینیک به‌عنوان مصرف‌کنندهٔ قالب
-- **هدف:** تعریف فرم بالینی با `OwnerScope=Clinic` جدا از پرسشنامهٔ پیش‌پذیرش Owner
+- **هدف:** **تنها مسیر** تعریف و انتشار فرم بالینی (`OwnerScope=Clinic`) جدا از پرسشنامهٔ پیش‌پذیرش Owner؛ پزشک طراحی ندارد
 - **پیش‌شرط:** نقش Admin یا Platform؛ کلینیک جاری
 - **پس‌شرط موفقیت:** فرم `Kind=Clinical` منتشرشده در صف ویزیت پزشکان؛ مسیر `/api/forms` و IntakeCompleted دست‌نخورده
-- **اکشن فنی:** `POST /api/clinical-forms/definitions` با JWT Admin/Platform + structure/publish
+- **اکشن فنی:** `POST /api/clinical-forms/definitions` + `PUT .../structure` + `POST .../publish` فقط با JWT Admin/Platform
 
 #### سناریوی اصلی (موفقیت)
 1. ادمین تب «بالینی کلینیک» فرم‌ساز را باز می‌کند.
@@ -635,7 +704,7 @@
 3. پزشکان در form-queue بیمار همان قالب را می‌بینند و پاسخ خودشان را می‌نویسند.
 
 #### سناریوهای جایگزین
-- **Na1.** Specialist تلاش برای mutate فرم Clinic → 403.
+- **Na1.** Specialist روی create/structure/publish → 403 (UC-SPC-07/08 بازنشسته).
 - **Na2.** انتشار clinical هرگز گیت پیش‌پذیرش Owner را بلاک نمی‌کند (فیلتر Kind).
 
 ---
@@ -721,6 +790,8 @@
 - **پس‌شرط موفقیت:** ردیف‌های `HisInsurance` بر اساس ExternalId upsert؛ `IsActive` به‌روز
 - **اکشن فنی:** `POST /api/clinics/{clinicId}/his-insurances/sync` · `GET …/his-insurances`
 
+> **موج ۱:** اگر `ConnectionStrings:HisHospital` ست باشد از ویوی `usp_nafas_insurances` فقط خوانده می‌شود (`InsuranceCode`→ExternalId، `!ISDisabled`→فعال). خالی → seed. هیچ نوشتن روی DB بیمارستان.
+
 #### سناریوی اصلی
 1. ادمین همگام کاتالوگ بیمه را می‌زند.
 2. سیستم فهرست را با کلید ExternalId ذخیره می‌کند؛ Code فقط نمایشی است.
@@ -740,11 +811,13 @@
 - **پس‌شرط موفقیت:** staging upsert شده؛ تطبیق کدملی و مغایرت ثبت شده؛ `ContractMember` ساخته نشده
 - **اکشن فنی:** `POST /api/contracts/{id}/members/sync-from-his-insurance` · `GET …/his-patients`
 
+> **وضعیت (۱۴۰۵/۰۹/۲۵ موج ۲):** منبع حقیقت رستر = فایل (UC-ADM-04). Sync از ویوی پذیرش فقط‌خواندنی؛ dedupe به `ExternalId={بیمه}:{کدملی}` در staging نفس. پنل چهارسطل از `GET …/his-reconciliation`. [reality-map](../../shared/integration-his-view-reality-map.md).
+
 #### سناریوی اصلی
 1. ادمین همگام به Staging را می‌زند.
 2. سیستم با فیلتر ExternalId بیمه از HIS می‌خواند و با `ExternalId` بیمار upsert می‌کند.
 3. موبایل، جنسیت، تاریخ تولد اختیاری‌اند؛ همهٔ مفاهیم انتخابی (جنسیت/تاهل/رده/واحد) از `HisExternalValueMap` با `DomainKey` مربوط مپ می‌شوند.
-4. با کدملی به `Person`/`ContractMember` تطبیق و diff ثبت می‌شود.
+4. با کدملی به `Person`/`ContractMember` تطبیق و diff ثبت می‌شود؛ عضو رستر ساخته نمی‌شود.
 
 #### Na / Nx
 - **Na1.** بدون پیوند → خطا: «اول قرارداد را به بیمه بیمارستان وصل کنید.»
@@ -753,23 +826,109 @@
 
 ---
 
-### UC-ADM-35 — اعمال staging کامل به رستر
+### UC-ADM-35 — reconciliation چهارسطل + Enrich عضو موجود
 
 - **بازیگر اصلی:** ادمین کلینیک / Platform
-- **هدف:** ساخت/به‌روزرسانی `ContractMember` از ردیف‌های staging که دادهٔ نهایی‌شان کامل است
-- **پیش‌شرط:** پیوند بیمه؛ ردیف‌های staging انتخاب‌شده
-- **پس‌شرط موفقیت:** عضو با `Source=his`؛ `AppliedAt` ست؛ فعالیت فقط اگر `RosterCompleteness` برقرار باشد
-- **اکشن فنی:** `POST /api/contracts/{id}/his-patients/apply` · `APPLY_HIS_PATIENTS`
+- **هدف:** نمایش تطبیق فایل‌اول در برابر HIS (Matched / HisOnly / RosterOnly / InvalidNid) و غنی‌سازی فقط اعضای موجود رستر از staging
+- **پیش‌شرط:** پیوند بیمه؛ برای Enrich ردیف staging انتخاب‌شده با کدملی عضو رستر
+- **پس‌شرط موفقیت:** فیلدهای هویت/عضو از HIS روی عضو موجود نوشته می‌شود؛ `Source` اکسل/دستی حفظ می‌شود؛ `AppliedAt` ست؛ عضو جدید از HIS ساخته نمی‌شود
+- **اکشن فنی:** `GET /api/contracts/{id}/his-reconciliation` · `LIST_HIS_RECONCILIATION` · `POST /api/contracts/{id}/his-patients/apply` · `APPLY_HIS_PATIENTS`
+
+> **قفل محصول:** رستر از فایل (UC-ADM-04). Apply = Enrich-only. HisOnly → افزودن دستی/اکسل؛ RosterOnly → ویرایش کدملی/پیگیری بیمارستان. نوشتن روی HIS/Tdp ممنوع. `ScheduledVisitDate` از `ReceptionDate` نوشته نمی‌شود. تاریخچهٔ مراجعه = UC-ADM-36.  
+> **هویت Person:** پس از تأیید ادمین روی Matched، Enrich فیلدهای هویت (موبایل/نام/جنسیت و …) را از staging∪merge روی Person موجود می‌نویسد؛ عضویت جدید نمی‌سازد و `Source` عضو را عوض نمی‌کند.
 
 #### سناریوی اصلی
-1. ادمین ردیف‌های آماده را انتخاب و Apply می‌کند.
-2. سیستم دادهٔ staging∪Person مچ‌شده را کامل بودن چک می‌کند (نام، کدملی، موبایل `09…`، جنسیت مرد/زن).
-3. عضو جدید ساخته یا عضو موجود به‌روز می‌شود.
+1. ادمین «همگام و تطبیق» یا «نمایش تطبیق» را می‌زند؛ چهار سطل نمایش داده می‌شود.
+2. در سطل Matched ردیف‌های کامل را انتخاب و «غنی‌سازی از HIS» می‌زند.
+3. سیستم دادهٔ staging∪Person را با `RosterCompleteness` چک می‌کند؛ فقط عضو موجود را غنی می‌کند؛ `Source` عوض نمی‌شود؛ هویت Person از HIS-merged به‌روز می‌شود.
+4. HisOnly: پیش‌پر فرم افزودن دستی؛ RosterOnly: ویرایش عضو؛ Invalid: فقط نمایش.
 
 #### Na / Nx
 - **Na1.** داده ناقص → reject با فهرست فیلدهای کمبود.
 - **Na2.** ردیف غیرفعال HIS → reject.
+- **Na3.** کدملی در رستر نیست → reject («عضو در رستر نیست…»)؛ عضو ساخته نمی‌شود.
 - **Nx1.** SMS/پذیرش روی عضو ناقص مسدود است.
+
+---
+
+### UC-ADM-36 — همگام و فهرست مراجعات HIS (HisReception)
+
+- **بازیگر اصلی:** ادمین کلینیک / Platform
+- **هدف:** ذخیرهٔ تاریخچهٔ پذیرش بیمارستان با دانهٔ `ReceptionId`؛ جدا از PersonMatch/Enrich و جدا از `ClinicalVisit`
+- **پیش‌شرط:** پیوند بیمهٔ قرارداد
+- **پس‌شرط موفقیت:** upsert روی `HisReception`؛ `PersonId` در صورت تطبیق NID با عضو رستر؛ عضو جدید ساخته نمی‌شود
+- **اکشن فنی:** `POST /api/contracts/{id}/his-receptions/sync?from=&to=` · `GET …/his-receptions` · `SYNC_HIS_RECEPTIONS` · `LIST_HIS_RECEPTIONS`
+
+> پیش‌فرض `from` = امروز−۳۶۵ روز؛ سقف `MaxReceptionsPerSync` (پیش‌فرض ۵۰۰۰). لیست پیش‌فرض بدون لغو. EMR/نتیجهٔ آزمایش خارج از این UC.
+
+#### سناریوی اصلی
+1. ادمین «همگام مراجعات» را می‌زند (جدا از همگام تطبیق/Enrich).
+2. سیستم همهٔ ردیف‌های پذیرش بیمه در بازه را بدون dedupe کدملی upsert می‌کند.
+3. فهرست فقط‌خواندنی تاریخ/ReceptionId/کدملی/لینک عضو را نشان می‌دهد.
+
+#### Na / Nx
+- **Na1.** بدون پیوند بیمه → خطا مانند ADM-33.
+- **Na2.** تعداد ردیف > سقف → خطا؛ بازه را کوتاه کنید.
+- **Nx1.** `ScheduledVisitDate` از `ReceptionDate` نوشته نمی‌شود.
+
+---
+
+### UC-ADM-37 — تاریخچه مراجعات HIS روی عضو/پرونده ادمین
+
+- **بازیگر اصلی:** ادمین کلینیک / Platform
+- **هدف:** دیدن همان timeline مراجعات HIS روی عضو قرارداد / بیمار لینک‌شده (فقط‌خواندنی)
+- **پیش‌شرط:** نقش Admin یا Platform؛ عضو یا بیمار موجود
+- **پس‌شرط موفقیت:** لیست فقط‌خواندنی؛ بدون sync از مودال ویرایش
+- **اکشن فنی:** `GET /api/patients/{id}/his-receptions` (اگر بیمار لینک باشد) یا `GET …/his-receptions?memberId=` برای فیلتر عضو
+
+#### سناریوی اصلی
+1. ادمین عضو را در هاب قرارداد ویرایش می‌کند.
+2. بلوک «مراجعات بیمارستان» بارگذاری می‌شود.
+3. در صورت لینک بیمار از API پرونده؛ وگرنه از فهرست قرارداد با `memberId`.
+
+#### Na / Nx
+- **Na1.** بدون همگام ADM-36 → خالی.
+- **Nx1.** Owner به API پرونده دسترسی ندارد (403).
+- **Nx2.** نتیجهٔ زنده بدون ویو → UC-ADM-39 (seed/خالی امن).
+
+---
+
+### UC-ADM-38 — همگام/فهرست کاتالوگ فقط‌خواندنی HIS
+
+- **بازیگر اصلی:** ادمین کلینیک / Platform
+- **هدف:** کش کاتالوگ پزشک/درجه/خدمت/دارو از ویوهای `usp_nafas_*` (فقط SELECT) برای برچسب‌گذاری داخلی
+- **پیش‌شرط:** نقش Admin یا Platform؛ منبع seed یا SQL
+- **پس‌شرط موفقیت:** ردیف‌های `HisCatalogItem` با یکتایی `(ClinicId, Kind, ExternalId)` upsert شده‌اند
+- **اکشن فنی:** `POST /api/clinics/{clinicId}/his-catalog/sync` · `GET …/his-catalog?kind=`
+
+#### سناریوی اصلی
+1. ادمین در هاب «همگام کاتالوگ کامل» را می‌زند.
+2. سیستم doctors / specialties / ParaclinicChild / service_groups / services / drug_groups / drugs را می‌خواند.
+3. فهرست فقط‌خواندنی با برچسب صادق (Specialties = درجه/مقطع؛ service_groups ≈ گروه آزمایش) نمایش داده می‌شود.
+
+#### Na / Nx
+- **Na1.** Owner → 403.
+- **Nx1.** ساخت رستر از کاتالوگ ممنوع.
+- **Nx2.** نوشتن روی Tdp ممنوع؛ ویو غایب برای یک گونه → آن گونه رد می‌شود نه کرش کل sync.
+
+---
+
+### UC-ADM-39 — نتیجهٔ مراجعه HIS (اسکلت + seed)
+
+- **بازیگر اصلی:** ادمین کلینیک / Platform (sync)؛ Specialist/Admin/Platform (نمایش پرونده)
+- **هدف:** ذخیره/نمایش خطوط نتیجه per `ReceptionId`؛ تا `usp_nafas_orders_performed` غایب است فقط seed یا لیست خالی + پیام
+- **پیش‌شرط:** نقش مجاز؛ برای sync شناسهٔ Reception
+- **پس‌شرط موفقیت:** upsert `HisReceptionResult` با یکتایی `(ClinicId, ExternalReceptionId, ExternalLineId)`؛ Warning در پاسخ SQL خالی
+- **اکشن فنی:** `POST …/his-catalog/reception-results/sync?externalReceptionId=` · `GET …/reception-results` · `GET /api/patients/{id}/his-reception-results`
+
+#### سناریوی اصلی
+1. ادمین (یا seed smoke) sync نتیجه برای یک ReceptionId می‌زند.
+2. پزشک در تب بیمارستان زیر timeline نتایج را می‌بیند.
+
+#### Na / Nx
+- **Na1.** بدون ReceptionId → BadRequest.
+- **Nx1.** SQL بدون ویو → `[]` + Warning «ویو تحویل نشده»؛ نه کرش.
+- **Nx2.** ادعای فید زندهٔ نتیجه تا تحویل ویو ممنوع.
 
 ---
 
@@ -788,4 +947,53 @@
 #### Na / Nx
 - **Na1.** ExternalId در کاتالوگ نیست / غیرفعال → خطا.
 - **Na2.** همان ExternalId روی قرارداد Active دیگر → خطا با نام قرارداد مقابل.
+
+---
+
+### UC-ADM-40 — سقف نوبت روزانه قرارداد
+
+- **بازیگر:** Admin / Platform
+- **هدف:** تعیین ظرفیت روز برای توزیع نوبت
+- **اکشن:** `PUT/GET/DELETE /api/contracts/{id}/day-quotas`
+- **Na1.** Owner → 403. **Nx1.** صف چنداتاقه خارج از scope.
+
+### UC-ADM-41 — پین و توزیع خودکار نوبت
+
+- **بازیگر:** Admin / Platform
+- **هدف:** پین دستی تاریخ یا پر کردن خودکار تا سقف (بدون overwrite pinned)
+- **اکشن:** `PUT …/members/{id}/pin-date` · `POST …/day-quotas/{quotaId}/auto-schedule` · clear-auto
+- **Nx1.** `ScheduledVisitDate` از HIS نوشته نمی‌شود.
+
+### UC-ADM-42 — itinerary روزمراجعه از pathway
+
+- **بازیگر:** Admin / Platform (پس از admit)
+- **هدف:** ساخت ایستگاه‌های روز (`DayVisitStation`) از pathway عضو؛ اولین waiting
+- **اکشن:** `POST …/members/{id}/ensure-day-visit`
+- **Na1.** بدون LinkedPatient → خطا. **Nx1.** بدون reorder صف.
+
+### UC-ADM-43 — KPI تأخیر قیف
+
+- **بازیگر:** Admin / Supervisor / Platform
+- **هدف:** هشدار SMS بدون پیشرفت >۴۸س و مرحلهٔ رهاکرده روی تب قیف
+- **اکشن:** `GetFunnelStats` (`SmsDelayedCount`/`StaleStageCount`) + بنر UI
+- **Nx1.** بدون geofence کامل.
+
+### UC-ADM-44 — اسکلت مطالعات تصویر PACS
+
+- **بازیگر:** Specialist / Admin / Platform / Owner (خواندن)
+- **هدف:** فهرست فقط‌خواندنی `PacsStudy`؛ بدون فید → خالی امن
+- **اکشن:** `GET /api/pacs/studies/patients/{id}` · `GET /api/pacs/studies?clinicId=`
+- **Nx1.** بدون ادغام صف؛ بدون ادعای تصویر زنده تا ویو بیمارستان.
+
+### UC-ADM-48 — اعلان خلاصه پیش‌پذیرش غایب
+
+- **بازیگر اصلی:** ادمین کلینیک (و ادمین کل — UC-PLT-19)
+- **بازیگر ثانویه:** سیستم
+- **هدف:** اطلاع وقتی Intake تکمیل است ولی خلاصهٔ Submitted پیش‌پذیرش در پرونده نیست
+- **پیش‌شرط:** نقش Admin یا Platform
+- **پس‌شرط موفقیت:** ردیف `StaffNotice` (Kind=`PreadmitSummaryMissing`)؛ دیده شدن در زنگ هدر؛ acknowledge
+- **اکشن فنی:** `GET /api/staff-notices`؛ `POST /api/staff-notices/{id}/acknowledge`؛ Ensure از chart / intake-status / seed
+- **سناریوی اصلی:** پرونده بدون خلاصه باز می‌شود → اعلان برای Admin و Platform → ادمین در زنگ می‌بیند و تأیید می‌کند
+- **Na1.** نقش غیرمجاز → 403
+- **Nx1.** اعلان باز تکراری برای همان بیمار ساخته نمی‌شود
 

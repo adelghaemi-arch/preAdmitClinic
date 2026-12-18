@@ -6,7 +6,7 @@
 
 import { apiFetch, clearApiSession, readApiToken, writeApiSession } from "@/lib/api/http";
 
-export type ApiAppRole = "Owner" | "Specialist" | "Admin" | "Supervisor" | "Platform";
+export type ApiAppRole = "Owner" | "Specialist" | "Admin" | "Supervisor" | "Platform" | "Reception";
 
 export interface AuthMeDto {
   userId: string;
@@ -20,6 +20,8 @@ export interface AuthMeDto {
   isActive: boolean;
   /** UC-PLT-18 — مقیاس فونت UI (۰٫۹…۱٫۴) */
   fontScale?: number;
+  /** کد تخصص پزشک (مثلاً gp)؛ غیرپزشک null */
+  specialtyCode?: string | null;
 }
 
 export interface OtpModeResponse {

@@ -21,7 +21,7 @@
 
 @layer base {
   html {
-    /* مقیاس فقط روی محتوای main — هدر/کنترل فونت ثابت می‌ماند تا درگ نپرد */
+    /* مقیاس روی main با zoom — هدر/سایدبار ثابت می‌ماند تا درگ اسلایدر نپرد */
     --nabz-ui-scale: 1;
     font-size: 16px;
     font-family: var(--font-sans);
@@ -29,9 +29,12 @@
     text-align: right;
     scroll-behavior: smooth;
   }
-  /* UC-PLT-18 — محتوای اصلی با rem مقیاس‌پذیر */
+  /*
+   * UC-PLT-18 — بیشتر UI با text-[Npx] است؛ font-size والد روی آن‌ها اثر ندارد.
+   * zoom کل زیرشاخهٔ main (از جمله px) را بزرگ می‌کند؛ هدر بیرون main است.
+   */
   main.app-main-scale {
-    font-size: calc(16px * var(--nabz-ui-scale, 1));
+    zoom: var(--nabz-ui-scale, 1);
   }
   body {
     font-family: inherit;
@@ -48,6 +51,25 @@
   button, a { touch-action: manipulation; }
   :focus-visible { outline: 2px solid #5caa82; outline-offset: 3px; }
   ::selection { background: #d9eee2; color: #1d5940; }
+}
+
+/* نبض مقصد پرش از خلاصه ریسک / لنگر پرونده */
+@keyframes chart-anchor-pulse {
+  0% {
+    box-shadow: 0 0 0 0 rgba(245, 158, 11, 0.55);
+  }
+  55% {
+    box-shadow: 0 0 0 10px rgba(245, 158, 11, 0);
+  }
+  100% {
+    box-shadow: 0 0 0 0 rgba(245, 158, 11, 0);
+  }
+}
+.chart-anchor-pulse {
+  animation: chart-anchor-pulse 0.7s ease-out 2;
+  outline: 2px solid rgb(245 158 11);
+  outline-offset: 3px;
+  border-radius: 0.75rem;
 }
 
 .tabular-fa { font-variant-numeric: tabular-nums; }

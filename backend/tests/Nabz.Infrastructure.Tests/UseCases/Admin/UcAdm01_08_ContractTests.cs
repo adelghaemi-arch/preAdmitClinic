@@ -183,6 +183,27 @@ public sealed class UcAdm01_08_ContractTests
 
         Assert.Equal(1, n.Imported);
         Assert.Single(h.Store.Members);
+        Assert.Equal("manual", h.Store.Members[0].Source);
+    }
+
+    [Fact]
+    [Trait("UC", "UC-ADM-04")]
+    public async Task UC_ADM_04_Import_Excel_SetsSourceExcel()
+    {
+        var h = new ServiceHarness();
+        var clinicId = h.SeedClinic();
+        var contracts = h.CreateContractService();
+        var created = await contracts.CreateAsync(clinicId, new CreateContractRequest("قرارداد", "سازمان", null));
+
+        var n = await contracts.ImportMembersAsync(created.Id,
+        [
+            new ImportMemberRequest(
+                "عضو", "اکسل", "0499370899", "09120001001", new DateOnly(1998, 1, 1), "مرد",
+                null, null, null, null, Source: "excel")
+        ]);
+
+        Assert.Equal(1, n.Imported);
+        Assert.Equal("excel", Assert.Single(h.Store.Members).Source);
     }
 
     [Fact]

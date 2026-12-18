@@ -1,6 +1,6 @@
 /*
  File: backend/src/Nabz.Database.EF.Sql/Migrations/20261210220000_AddHisPatientStaging.cs
- Description: جدول staging بیماران HIS قبل از اعمال به رستر
+ Description: جدول staging بیماران HIS قبل از Enrich/تطبیق
  Parent Dependencies: HisPatientStaging
  */
 

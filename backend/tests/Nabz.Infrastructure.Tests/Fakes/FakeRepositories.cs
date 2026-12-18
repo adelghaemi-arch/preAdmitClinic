@@ -4,6 +4,7 @@
  Parent Dependencies: IRepositories.cs, InMemoryStore
  */
 
+using Nabz.Application.Identity;
 using Nabz.Application.Interfaces.Repositories;
 using Nabz.Domain.Entities;
 using Nabz.Domain.Enums;
@@ -274,7 +275,8 @@ public sealed class FakeHisExternalValueMapRepository(InMemoryStore store) : IHi
         Guid clinicId, string domainKey, string externalValue, CancellationToken ct = default)
     {
         var key = domainKey.Trim().ToLowerInvariant();
-        var ext = externalValue.Trim();
+        var ext = PersianTextNormalizer.NormalizeForHisMapKey(externalValue);
+        if (ext.Length == 0) return Task.FromResult<HisExternalValueMap?>(null);
         var hit = store.HisExternalValueMaps.FirstOrDefault(x =>
             x.ClinicId == clinicId && x.DomainKey == key && x.ExternalValue == ext)
             ?? store.HisExternalValueMaps.FirstOrDefault(x =>
@@ -286,7 +288,7 @@ public sealed class FakeHisExternalValueMapRepository(InMemoryStore store) : IHi
     public Task AddAsync(HisExternalValueMap row, CancellationToken ct = default)
     {
         row.DomainKey = row.DomainKey.Trim().ToLowerInvariant();
-        row.ExternalValue = row.ExternalValue.Trim();
+        row.ExternalValue = PersianTextNormalizer.NormalizeForHisMapKey(row.ExternalValue);
         row.NabzValue = row.NabzValue.Trim();
         store.HisExternalValueMaps.Add(row);
         return Task.CompletedTask;
@@ -331,6 +333,148 @@ public sealed class FakeHisPatientStagingRepository(InMemoryStore store) : IHisP
     public Task AddAsync(HisPatientStaging row, CancellationToken ct = default)
     {
         store.HisPatientStagings.Add(row);
+        return Task.CompletedTask;
+    }
+}
+
+public sealed class FakeHisReceptionRepository(InMemoryStore store) : IHisReceptionRepository
+{
+    public Task<HisReception?> GetByClinicInsuranceReceptionAsync(
+        Guid clinicId, string hisInsuranceExternalId, string externalReceptionId, CancellationToken ct = default)
+    {
+        var ins = hisInsuranceExternalId.Trim();
+        var rid = externalReceptionId.Trim();
+        var row = store.HisReceptions.FirstOrDefault(x =>
+            x.ClinicId == clinicId
+            && x.HisInsuranceExternalId == ins
+            && x.ExternalReceptionId == rid);
+        return Task.FromResult(row);
+    }
+
+    public Task<List<HisReception>> ListByClinicAndInsuranceAsync(
+        Guid clinicId,
+        string hisInsuranceExternalId,
+        DateOnly? from,
+        DateOnly? to,
+        bool includeCancelled,
+        string? nationalId = null,
+        CancellationToken ct = default)
+    {
+        var ins = hisInsuranceExternalId.Trim();
+        IEnumerable<HisReception> q = store.HisReceptions
+            .Where(x => x.ClinicId == clinicId && x.HisInsuranceExternalId == ins);
+        if (!includeCancelled)
+            q = q.Where(x => !x.IsCancelled);
+        if (from is not null)
+            q = q.Where(x => x.ReceptionDate is null || x.ReceptionDate >= from);
+        if (to is not null)
+            q = q.Where(x => x.ReceptionDate is null || x.ReceptionDate <= to);
+        if (!string.IsNullOrWhiteSpace(nationalId))
+        {
+            var nid = nationalId.Trim();
+            q = q.Where(x => x.NationalId == nid);
+        }
+        return Task.FromResult(q
+            .OrderByDescending(x => x.ReceptionDate)
+            .ThenByDescending(x => x.ExternalReceptionId)
+            .ToList());
+    }
+
+    public Task<List<HisReception>> ListByClinicPersonAsync(
+        Guid clinicId,
+        Guid personId,
+        DateOnly? from,
+        DateOnly? to,
+        bool includeCancelled,
+        CancellationToken ct = default)
+    {
+        IEnumerable<HisReception> q = store.HisReceptions
+            .Where(x => x.ClinicId == clinicId && x.PersonId == personId);
+        if (!includeCancelled)
+            q = q.Where(x => !x.IsCancelled);
+        if (from is not null)
+            q = q.Where(x => x.ReceptionDate is null || x.ReceptionDate >= from);
+        if (to is not null)
+            q = q.Where(x => x.ReceptionDate is null || x.ReceptionDate <= to);
+        return Task.FromResult(q
+            .OrderByDescending(x => x.ReceptionDate)
+            .ThenByDescending(x => x.ExternalReceptionId)
+            .ToList());
+    }
+
+    public Task AddAsync(HisReception row, CancellationToken ct = default)
+    {
+        store.HisReceptions.Add(row);
+        return Task.CompletedTask;
+    }
+}
+
+public sealed class FakeHisCatalogRepository(InMemoryStore store) : IHisCatalogRepository
+{
+    public Task<HisCatalogItem?> GetByClinicKindExternalAsync(
+        Guid clinicId, string kind, string externalId, CancellationToken ct = default)
+    {
+        var k = kind.Trim();
+        var ext = externalId.Trim();
+        return Task.FromResult(store.HisCatalogItems.FirstOrDefault(x =>
+            x.ClinicId == clinicId && x.Kind == k && x.ExternalId == ext));
+    }
+
+    public Task<List<HisCatalogItem>> ListByClinicAsync(
+        Guid clinicId, string? kind, bool activeOnly, CancellationToken ct = default)
+    {
+        IEnumerable<HisCatalogItem> q = store.HisCatalogItems.Where(x => x.ClinicId == clinicId);
+        if (!string.IsNullOrWhiteSpace(kind))
+        {
+            var k = kind.Trim();
+            q = q.Where(x => x.Kind == k);
+        }
+        if (activeOnly) q = q.Where(x => x.IsActive);
+        return Task.FromResult(q.OrderBy(x => x.Kind).ThenBy(x => x.Title).ToList());
+    }
+
+    public Task AddAsync(HisCatalogItem row, CancellationToken ct = default)
+    {
+        store.HisCatalogItems.Add(row);
+        return Task.CompletedTask;
+    }
+}
+
+public sealed class FakeHisReceptionResultRepository(InMemoryStore store) : IHisReceptionResultRepository
+{
+    public Task<HisReceptionResult?> GetByClinicReceptionLineAsync(
+        Guid clinicId, string externalReceptionId, string externalLineId, CancellationToken ct = default)
+    {
+        var rid = externalReceptionId.Trim();
+        var lid = externalLineId.Trim();
+        return Task.FromResult(store.HisReceptionResults.FirstOrDefault(x =>
+            x.ClinicId == clinicId && x.ExternalReceptionId == rid && x.ExternalLineId == lid));
+    }
+
+    public Task<List<HisReceptionResult>> ListByClinicReceptionAsync(
+        Guid clinicId, string externalReceptionId, CancellationToken ct = default)
+    {
+        var rid = externalReceptionId.Trim();
+        return Task.FromResult(store.HisReceptionResults
+            .Where(x => x.ClinicId == clinicId && x.ExternalReceptionId == rid)
+            .OrderBy(x => x.Title)
+            .ToList());
+    }
+
+    public Task<List<HisReceptionResult>> ListByClinicReceptionIdsAsync(
+        Guid clinicId, IReadOnlyList<string> externalReceptionIds, CancellationToken ct = default)
+    {
+        var ids = externalReceptionIds.Where(x => !string.IsNullOrWhiteSpace(x)).Select(x => x.Trim()).ToHashSet(StringComparer.Ordinal);
+        return Task.FromResult(store.HisReceptionResults
+            .Where(x => x.ClinicId == clinicId && ids.Contains(x.ExternalReceptionId))
+            .OrderByDescending(x => x.ExternalReceptionId)
+            .ThenBy(x => x.Title)
+            .ToList());
+    }
+
+    public Task AddAsync(HisReceptionResult row, CancellationToken ct = default)
+    {
+        store.HisReceptionResults.Add(row);
         return Task.CompletedTask;
     }
 }
@@ -756,6 +900,15 @@ public sealed class FakePatientRepository(InMemoryStore store) : IPatientReposit
         return Task.FromResult(patient);
     }
 
+    public Task<Patient?> GetByQrTokenAsync(string qrToken, CancellationToken ct = default)
+    {
+        var token = (qrToken ?? "").Trim();
+        var patient = store.Patients.FirstOrDefault(x =>
+            !string.IsNullOrWhiteSpace(x.QrToken) && x.QrToken == token);
+        HydratePerson(patient);
+        return Task.FromResult(patient);
+    }
+
     public Task<Dictionary<Guid, Guid>> MapPatientIdsByOwnerUserIdsAsync(
         IReadOnlyList<Guid> userIds, CancellationToken ct = default)
     {
@@ -817,6 +970,61 @@ public sealed class FakePatientRepository(InMemoryStore store) : IPatientReposit
         store.Patients.Add(patient);
         return Task.CompletedTask;
     }
+
+    public Task<SpecialistChartReadModel?> GetChartReadModelAsync(Guid patientId, CancellationToken ct = default)
+        => Task.FromResult(store.ChartReadModels.FirstOrDefault(x => x.PatientId == patientId));
+
+    public Task UpsertChartReadModelAsync(SpecialistChartReadModel row, CancellationToken ct = default)
+    {
+        var existing = store.ChartReadModels.FirstOrDefault(x => x.PatientId == row.PatientId);
+        if (existing is null) store.ChartReadModels.Add(row);
+        else
+        {
+            existing.ChartJson = row.ChartJson;
+            existing.BuiltAt = row.BuiltAt;
+            existing.ClinicId = row.ClinicId;
+            existing.SchemaVersion = row.SchemaVersion;
+        }
+        return Task.CompletedTask;
+    }
+
+    public Task DeleteChartReadModelAsync(Guid patientId, CancellationToken ct = default)
+    {
+        store.ChartReadModels.RemoveAll(x => x.PatientId == patientId);
+        return Task.CompletedTask;
+    }
+
+    public Task<List<Guid>> ListPatientIdsNeedingChartRebuildAsync(int schemaVersion, int take, CancellationToken ct = default)
+    {
+        var limit = Math.Clamp(take, 1, 200);
+        var ids = store.Patients
+            .Where(p =>
+            {
+                var r = store.ChartReadModels.FirstOrDefault(x => x.PatientId == p.Id);
+                return r is null || r.SchemaVersion != schemaVersion || r.BuiltAt < p.UpdatedAt;
+            })
+            .OrderByDescending(p => p.UpdatedAt)
+            .Select(p => p.Id)
+            .Take(limit)
+            .ToList();
+        return Task.FromResult(ids);
+    }
+}
+
+public sealed class FakeFormChannelPointerRepository(InMemoryStore store) : IFormChannelPointerRepository
+{
+    public Task<FormChannelPointer?> GetAsync(Guid clinicId, FormKind kind, string code, CancellationToken ct = default)
+        => Task.FromResult(store.FormChannelPointers.FirstOrDefault(
+            x => x.ClinicId == clinicId && x.Kind == kind && x.Code == code));
+
+    public Task<List<FormChannelPointer>> ListByClinicAsync(Guid clinicId, FormKind kind, CancellationToken ct = default)
+        => Task.FromResult(store.FormChannelPointers.Where(x => x.ClinicId == clinicId && x.Kind == kind).ToList());
+
+    public Task AddAsync(FormChannelPointer pointer, CancellationToken ct = default)
+    {
+        store.FormChannelPointers.Add(pointer);
+        return Task.CompletedTask;
+    }
 }
 
 public sealed class FakeFormRepository(InMemoryStore store) : IFormRepository
@@ -835,28 +1043,72 @@ public sealed class FakeFormRepository(InMemoryStore store) : IFormRepository
         return Task.FromResult(form);
     }
 
-    public Task<FormDefinition?> GetPublishedByCodeAsync(Guid clinicId, string code, CancellationToken ct = default)
+    public async Task<FormDefinition?> ResolveByChannelAsync(
+        Guid clinicId, FormKind kind, string code, FormChannel channel, bool includeStructure = true, CancellationToken ct = default)
     {
-        var form = store.Forms
-            .Where(x => x.ClinicId == clinicId && x.Code == code && x.Kind == FormKind.PreAdmit
-                        && x.Status == FormPublishStatus.Published)
-            .OrderByDescending(x => x.Version)
-            .FirstOrDefault();
-        if (form is not null)
-            AttachStructure(form);
-        return Task.FromResult(form);
-    }
+        var ptr = store.FormChannelPointers.FirstOrDefault(
+            x => x.ClinicId == clinicId && x.Kind == kind && x.Code == code);
+        var targetId = channel == FormChannel.Preview ? ptr?.PreviewFormDefinitionId : ptr?.ActiveFormDefinitionId;
+        if (targetId is Guid id)
+            return await GetByIdAsync(id, includeStructure, ct);
 
-    public Task<FormDefinition?> GetByClinicAndCodeAsync(Guid clinicId, string code, bool includeStructure = true, CancellationToken ct = default)
-    {
+        // قبل از ست pointer در seed: بالاترین نسخهٔ Published همان کد
         var form = store.Forms
-            .Where(x => x.ClinicId == clinicId && x.Code == code && x.Kind == FormKind.PreAdmit
-                        && x.OwnerUserId == null)
+            .Where(x => x.ClinicId == clinicId && x.Kind == kind && x.Code == code && x.OwnerUserId == null
+                        && x.Status == FormPublishStatus.Published)
             .OrderByDescending(x => x.Version)
             .FirstOrDefault();
         if (form is not null && includeStructure)
             AttachStructure(form);
-        return Task.FromResult(form);
+        return form;
+    }
+
+    public Task<List<FormDefinition>> ListChannelFormsAsync(
+        Guid clinicId, FormKind kind, FormChannel channel, bool includeStructure = true, CancellationToken ct = default)
+    {
+        var ids = store.FormChannelPointers
+            .Where(x => x.ClinicId == clinicId && x.Kind == kind)
+            .Select(p => channel == FormChannel.Preview ? p.PreviewFormDefinitionId : p.ActiveFormDefinitionId)
+            .Where(id => id.HasValue)
+            .Select(id => id!.Value)
+            .Distinct()
+            .ToList();
+        if (ids.Count == 0)
+            return Task.FromResult(new List<FormDefinition>());
+
+        var list = store.Forms.Where(x => ids.Contains(x.Id)).OrderBy(x => x.SortOrder).ThenBy(x => x.Code).ToList();
+        if (includeStructure)
+        {
+            foreach (var form in list)
+                AttachStructure(form);
+        }
+
+        return Task.FromResult(list);
+    }
+
+    public Task<int> GetMaxVersionAsync(Guid clinicId, FormKind kind, string code, CancellationToken ct = default)
+    {
+        var max = store.Forms
+            .Where(x => x.ClinicId == clinicId && x.Kind == kind && x.Code == code && x.OwnerUserId == null)
+            .Select(x => (int?)x.Version)
+            .Max();
+        return Task.FromResult(max ?? 0);
+    }
+
+    public Task<List<FormDefinition>> ListVersionsByCodeAsync(
+        Guid clinicId, FormKind kind, string code, bool includeStructure = false, CancellationToken ct = default)
+    {
+        var list = store.Forms
+            .Where(x => x.ClinicId == clinicId && x.Kind == kind && x.Code == code && x.OwnerUserId == null)
+            .OrderByDescending(x => x.Version)
+            .ToList();
+        if (includeStructure)
+        {
+            foreach (var form in list)
+                AttachStructure(form);
+        }
+
+        return Task.FromResult(list);
     }
 
     public Task<List<FormDefinition>> ListByClinicAsync(Guid clinicId, FormKind kind = FormKind.PreAdmit, CancellationToken ct = default)
@@ -877,12 +1129,35 @@ public sealed class FakeFormRepository(InMemoryStore store) : IFormRepository
         return Task.CompletedTask;
     }
 
-    public Task<FormResponse?> GetResponseAsync(Guid patientId, Guid formId, CancellationToken ct = default)
+    public Task<FormResponse?> GetResponseAsync(
+        Guid patientId, Guid formId, CancellationToken ct = default, bool includeAnswers = true)
     {
         var response = store.Responses.FirstOrDefault(x =>
             x.PatientId == patientId && x.FormId == formId
             && x.AuthorUserId == null && x.VisitId == null);
-        if (response is not null)
+        if (response is not null && includeAnswers)
+            response.Answers = store.FormAnswers.Where(a => a.ResponseId == response.Id).ToList();
+        return Task.FromResult(response);
+    }
+
+    public Task<FormResponse?> GetLatestSubmittedPreadmitAsync(
+        Guid patientId, string? formCode = null, CancellationToken ct = default, bool includeAnswers = true)
+    {
+        var q = store.Responses.Where(x =>
+            x.PatientId == patientId
+            && x.AuthorUserId == null
+            && x.VisitId == null
+            && x.Status == FormResponseStatus.Submitted);
+        if (!string.IsNullOrWhiteSpace(formCode))
+        {
+            var code = formCode.Trim();
+            q = q.Where(x =>
+                string.Equals(x.FormCode, code, StringComparison.OrdinalIgnoreCase)
+                || (store.Forms.FirstOrDefault(f => f.Id == x.FormId) is { } form
+                    && string.Equals(form.Code, code, StringComparison.OrdinalIgnoreCase)));
+        }
+        var response = q.OrderByDescending(x => x.SubmittedAt ?? x.UpdatedAt).FirstOrDefault();
+        if (response is not null && includeAnswers)
             response.Answers = store.FormAnswers.Where(a => a.ResponseId == response.Id).ToList();
         return Task.FromResult(response);
     }
@@ -929,14 +1204,74 @@ public sealed class FakeClinicalFormRepository(InMemoryStore store) : IClinicalF
         return Task.FromResult(form);
     }
 
-    public Task<FormDefinition?> GetByClinicAndCodeAsync(Guid clinicId, string code, bool includeStructure = true, CancellationToken ct = default)
+    public async Task<FormDefinition?> ResolveByChannelAsync(
+        Guid clinicId, string code, FormChannel channel, bool includeStructure = true, CancellationToken ct = default)
     {
+        var ptr = store.FormChannelPointers.FirstOrDefault(
+            x => x.ClinicId == clinicId && x.Kind == FormKind.Clinical && x.Code == code);
+        var targetId = channel == FormChannel.Preview ? ptr?.PreviewFormDefinitionId : ptr?.ActiveFormDefinitionId;
+        if (targetId is Guid id)
+            return await GetDefinitionAsync(id, includeStructure, ct);
+
         var form = store.Forms
-            .Where(x => x.ClinicId == clinicId && x.Kind == FormKind.Clinical && x.Code == code && x.OwnerUserId == null)
+            .Where(x => x.ClinicId == clinicId && x.Kind == FormKind.Clinical && x.Code == code && x.OwnerUserId == null
+                        && x.Status == FormPublishStatus.Published)
             .OrderByDescending(x => x.Version)
             .FirstOrDefault();
-        if (form is not null && includeStructure) AttachStructure(form);
-        return Task.FromResult(form);
+        if (form is not null && includeStructure)
+            AttachStructure(form);
+        return form;
+    }
+
+    public Task<List<FormDefinition>> ListChannelFormsAsync(
+        Guid clinicId, FormChannel channel, bool includeStructure = true, CancellationToken ct = default)
+    {
+        var ids = store.FormChannelPointers
+            .Where(x => x.ClinicId == clinicId && x.Kind == FormKind.Clinical)
+            .Select(p => channel == FormChannel.Preview ? p.PreviewFormDefinitionId : p.ActiveFormDefinitionId)
+            .Where(id => id.HasValue)
+            .Select(id => id!.Value)
+            .Distinct()
+            .ToList();
+        if (ids.Count == 0)
+            return Task.FromResult(new List<FormDefinition>());
+
+        var list = store.Forms
+            .Where(x => ids.Contains(x.Id) && x.Kind == FormKind.Clinical)
+            .OrderBy(x => x.SortOrder).ThenBy(x => x.Code)
+            .ToList();
+        if (includeStructure)
+        {
+            foreach (var form in list)
+                AttachStructure(form);
+        }
+
+        return Task.FromResult(list);
+    }
+
+    public Task<int> GetMaxVersionAsync(Guid clinicId, string code, CancellationToken ct = default)
+    {
+        var max = store.Forms
+            .Where(x => x.ClinicId == clinicId && x.Kind == FormKind.Clinical && x.Code == code && x.OwnerUserId == null)
+            .Select(x => (int?)x.Version)
+            .Max();
+        return Task.FromResult(max ?? 0);
+    }
+
+    public Task<List<FormDefinition>> ListVersionsByCodeAsync(
+        Guid clinicId, string code, bool includeStructure = false, CancellationToken ct = default)
+    {
+        var list = store.Forms
+            .Where(x => x.ClinicId == clinicId && x.Kind == FormKind.Clinical && x.Code == code && x.OwnerUserId == null)
+            .OrderByDescending(x => x.Version)
+            .ToList();
+        if (includeStructure)
+        {
+            foreach (var form in list)
+                AttachStructure(form);
+        }
+
+        return Task.FromResult(list);
     }
 
     public Task<List<FormDefinition>> ListClinicalCatalogAsync(
@@ -995,6 +1330,75 @@ public sealed class FakeClinicalFormRepository(InMemoryStore store) : IClinicalF
         }
         return Task.FromResult(list);
     }
+
+    public Task<List<FormResponse>> ListVisitResponseStampsAsync(Guid visitId, CancellationToken ct = default)
+        => Task.FromResult(
+            store.Responses.Where(x => x.VisitId == visitId).OrderByDescending(x => x.UpdatedAt).ToList());
+
+    public Task<FormResponse?> GetResponseWithChartStructureAsync(Guid responseId, CancellationToken ct = default)
+    {
+        var response = store.Responses.FirstOrDefault(x => x.Id == responseId);
+        if (response is null) return Task.FromResult<FormResponse?>(null);
+        response.Answers = store.FormAnswers.Where(a => a.ResponseId == response.Id).ToList();
+        response.Form = store.Forms.FirstOrDefault(f => f.Id == response.FormId)!;
+        if (response.Form is not null) AttachStructure(response.Form);
+        return Task.FromResult<FormResponse?>(response);
+    }
+
+    public Task<List<ClinicalChartSummaryReadModel>> ListClinicalSummaryReadModelsByVisitAsync(
+        Guid visitId, CancellationToken ct = default)
+        => Task.FromResult(store.ClinicalSummaryReadModels.Where(x => x.VisitId == visitId).ToList());
+
+    public Task UpsertClinicalSummaryReadModelAsync(ClinicalChartSummaryReadModel row, CancellationToken ct = default)
+    {
+        var existing = store.ClinicalSummaryReadModels.FirstOrDefault(x => x.ResponseId == row.ResponseId);
+        if (existing is null)
+            store.ClinicalSummaryReadModels.Add(row);
+        else
+        {
+            existing.PatientId = row.PatientId;
+            existing.ClinicId = row.ClinicId;
+            existing.VisitId = row.VisitId;
+            existing.FormId = row.FormId;
+            existing.FormCode = row.FormCode;
+            existing.FormTitle = row.FormTitle;
+            existing.AuthorUserId = row.AuthorUserId;
+            existing.Status = row.Status;
+            existing.SubmittedAt = row.SubmittedAt;
+            existing.FilledCount = row.FilledCount;
+            existing.ItemCount = row.ItemCount;
+            existing.SpecialCount = row.SpecialCount;
+            existing.RedFlagCount = row.RedFlagCount;
+            existing.SummaryJson = row.SummaryJson;
+            existing.SchemaVersion = row.SchemaVersion;
+            existing.BuiltAt = row.BuiltAt;
+            existing.SourceUpdatedAt = row.SourceUpdatedAt;
+            existing.UpdatedAt = DateTime.UtcNow;
+        }
+        return Task.CompletedTask;
+    }
+
+    public Task<List<Guid>> ListResponseIdsNeedingClinicalSummaryRebuildAsync(
+        int schemaVersion, int take, CancellationToken ct = default)
+    {
+        var limit = Math.Clamp(take, 1, 200);
+        var ids = store.Responses
+            .Where(r => r.VisitId != null)
+            .Where(r =>
+            {
+                var s = store.ClinicalSummaryReadModels.FirstOrDefault(x => x.ResponseId == r.Id);
+                return s is null || s.SchemaVersion != schemaVersion || s.SourceUpdatedAt < r.UpdatedAt;
+            })
+            .OrderByDescending(r => r.UpdatedAt)
+            .Select(r => r.Id)
+            .Take(limit)
+            .ToList();
+        return Task.FromResult(ids);
+    }
+
+    public Task<List<Guid>> ListResponseIdsByFormIdAsync(Guid formId, CancellationToken ct = default)
+        => Task.FromResult(
+            store.Responses.Where(x => x.FormId == formId && x.VisitId != null).Select(x => x.Id).ToList());
 
     public Task<FormResponse?> GetClinicalResponseAsync(
         Guid patientId, Guid formId, Guid authorUserId, Guid visitId, CancellationToken ct = default)
@@ -1175,6 +1579,22 @@ public sealed class FakeEvidenceRepository(InMemoryStore store) : IEvidenceRepos
         return Task.FromResult(groups);
     }
 
+    public Task<List<(Guid Id, Guid PatientId, string DocumentType, string TypeLabelFa, int FileCount)>>
+        ListDocumentGroupSummariesByPatientAsync(Guid patientId, CancellationToken ct = default)
+    {
+        var rows = store.DocumentGroups
+            .Where(x => x.PatientId == patientId)
+            .OrderByDescending(x => x.UploadedAt)
+            .Select(g => (
+                g.Id,
+                g.PatientId,
+                g.DocumentType,
+                g.TypeLabelFa,
+                store.DocumentFiles.Count(f => f.GroupId == g.Id && f.DeletedAt == null)))
+            .ToList();
+        return Task.FromResult(rows);
+    }
+
     public Task<List<PatientPhoto>> ListPhotosByPatientAsync(Guid patientId, CancellationToken ct = default)
         => Task.FromResult(store.Photos.Where(x => x.PatientId == patientId && x.DeletedAt == null).OrderByDescending(x => x.CapturedAt).ToList());
 
@@ -1342,6 +1762,35 @@ public sealed class FakeReportTemplateRepository(InMemoryStore store) : IReportT
     }
 }
 
+public sealed class FakeStaffNoticeRepository(InMemoryStore store) : IStaffNoticeRepository
+{
+    public Task AddAsync(StaffNotice notice, CancellationToken ct = default)
+    {
+        store.StaffNotices.Add(notice);
+        return Task.CompletedTask;
+    }
+
+    public Task<StaffNotice?> GetByIdAsync(Guid id, CancellationToken ct = default)
+        => Task.FromResult(store.StaffNotices.FirstOrDefault(x => x.Id == id));
+
+    public Task<StaffNotice?> FindOpenByKindPatientAsync(string kind, Guid patientId, CancellationToken ct = default)
+        => Task.FromResult(store.StaffNotices.FirstOrDefault(
+            x => x.Kind == kind && x.PatientId == patientId && !x.Acknowledged));
+
+    public Task<List<StaffNotice>> ListAsync(
+        string audienceRole, Guid? clinicId, bool? acknowledged, int take, CancellationToken ct = default)
+    {
+        var role = audienceRole.Trim();
+        var q = store.StaffNotices.AsEnumerable()
+            .Where(x => ("," + x.AudienceRoles + ",").Contains("," + role + ",", StringComparison.Ordinal));
+        if (clinicId.HasValue)
+            q = q.Where(x => x.ClinicId == null || x.ClinicId == clinicId.Value);
+        if (acknowledged.HasValue)
+            q = q.Where(x => x.Acknowledged == acknowledged.Value);
+        return Task.FromResult(q.OrderByDescending(x => x.CreatedAt).Take(take).ToList());
+    }
+}
+
 public sealed class FakeApiAbuseRepository(InMemoryStore store) : IApiAbuseRepository
 {
     public Task AddAsync(ApiAbuseIncident incident, CancellationToken ct = default)
@@ -1373,4 +1822,128 @@ public sealed class FakePatientProfileRevisionRepository(InMemoryStore store) : 
     public Task<List<PatientProfileRevision>> ListByPatientAsync(Guid patientId, int take, CancellationToken ct = default)
         => Task.FromResult(store.ProfileRevisions.Where(x => x.PatientId == patientId)
             .OrderByDescending(x => x.At).Take(take).ToList());
+}
+
+public sealed class FakeContractDayQuotaRepository(InMemoryStore store) : IContractDayQuotaRepository
+{
+    public Task<ContractDayQuota?> GetByIdAsync(Guid id, CancellationToken ct = default)
+        => Task.FromResult(store.DayQuotas.FirstOrDefault(x => x.Id == id));
+
+    public Task<ContractDayQuota?> GetByContractDateAsync(Guid contractId, DateOnly date, CancellationToken ct = default)
+        => Task.FromResult(store.DayQuotas.FirstOrDefault(x => x.ContractId == contractId && x.Date == date));
+
+    public Task<List<ContractDayQuota>> ListByContractAsync(Guid contractId, CancellationToken ct = default)
+        => Task.FromResult(store.DayQuotas.Where(x => x.ContractId == contractId).OrderBy(x => x.Date).ToList());
+
+    public Task AddAsync(ContractDayQuota row, CancellationToken ct = default)
+    {
+        store.DayQuotas.Add(row);
+        return Task.CompletedTask;
+    }
+
+    public void Remove(ContractDayQuota row) => store.DayQuotas.Remove(row);
+}
+
+public sealed class FakeDayVisitStationRepository(InMemoryStore store) : IDayVisitStationRepository
+{
+    public Task<DayVisitStation?> GetByIdAsync(Guid id, CancellationToken ct = default)
+    {
+        var row = store.DayVisitStations.FirstOrDefault(x => x.Id == id);
+        if (row is not null)
+            row.Patient ??= store.Patients.FirstOrDefault(p => p.Id == row.PatientId);
+        return Task.FromResult(row);
+    }
+
+    public Task<List<DayVisitStation>> ListByPatientDateAsync(Guid patientId, DateOnly visitDate, CancellationToken ct = default)
+        => Task.FromResult(store.DayVisitStations
+            .Where(x => x.PatientId == patientId && x.VisitDate == visitDate)
+            .OrderBy(x => x.StepOrder).ToList());
+
+    public Task<List<DayVisitStation>> ListQueueAsync(
+        Guid clinicId, string roomCode, DateOnly visitDate, CancellationToken ct = default)
+    {
+        var code = roomCode.Trim();
+        var rows = store.DayVisitStations
+            .Where(x => x.ClinicId == clinicId && x.VisitDate == visitDate && x.RoomCode == code
+                        && x.Status is DayVisitStationStatuses.Waiting or DayVisitStationStatuses.CheckedIn
+                            or DayVisitStationStatuses.InProgress)
+            .OrderBy(x => x.StepOrder).ThenBy(x => x.CreatedAt)
+            .ToList();
+        foreach (var r in rows)
+            r.Patient ??= store.Patients.FirstOrDefault(p => p.Id == r.PatientId);
+        return Task.FromResult(rows);
+    }
+
+    public Task AddAsync(DayVisitStation row, CancellationToken ct = default)
+    {
+        store.DayVisitStations.Add(row);
+        return Task.CompletedTask;
+    }
+}
+
+public sealed class FakePacsStudyRepository(InMemoryStore store) : IPacsStudyRepository
+{
+    public Task<List<PacsStudy>> ListByPatientAsync(Guid patientId, CancellationToken ct = default)
+        => Task.FromResult(store.PacsStudies
+            .Where(x => x.PatientId == patientId)
+            .OrderByDescending(x => x.StudyDate)
+            .ToList());
+
+    public Task<List<PacsStudy>> ListByClinicAsync(Guid clinicId, int take = 100, CancellationToken ct = default)
+        => Task.FromResult(store.PacsStudies
+            .Where(x => x.ClinicId == clinicId)
+            .OrderByDescending(x => x.StudyDate)
+            .Take(take)
+            .ToList());
+
+    public Task AddAsync(PacsStudy row, CancellationToken ct = default)
+    {
+        store.PacsStudies.Add(row);
+        return Task.CompletedTask;
+    }
+}
+
+public sealed class FakeCompanionLinkRepository(InMemoryStore store) : ICompanionLinkRepository
+{
+    private void Hydrate(CompanionLink? row)
+    {
+        if (row is null) return;
+        row.Patient = store.Patients.FirstOrDefault(p => p.Id == row.PatientId) ?? row.Patient;
+        if (row.Patient is not null)
+            row.Patient.Person = store.Persons.FirstOrDefault(p => p.Id == row.Patient.PersonId) ?? row.Patient.Person;
+        row.CompanionUser = store.Users.FirstOrDefault(u => u.Id == row.CompanionUserId) ?? row.CompanionUser;
+    }
+
+    public Task<CompanionLink?> GetByIdAsync(Guid id, CancellationToken ct = default)
+    {
+        var row = store.CompanionLinks.FirstOrDefault(x => x.Id == id);
+        Hydrate(row);
+        return Task.FromResult(row);
+    }
+
+    public Task<CompanionLink?> FindAsync(Guid companionUserId, Guid patientId, CancellationToken ct = default)
+    {
+        var row = store.CompanionLinks.FirstOrDefault(x =>
+            x.CompanionUserId == companionUserId && x.PatientId == patientId);
+        Hydrate(row);
+        return Task.FromResult(row);
+    }
+
+    public Task<List<CompanionLink>> ListByCompanionUserAsync(Guid companionUserId, CancellationToken ct = default)
+    {
+        var list = store.CompanionLinks
+            .Where(x => x.CompanionUserId == companionUserId)
+            .OrderByDescending(x => x.CreatedAt)
+            .ToList();
+        foreach (var row in list) Hydrate(row);
+        return Task.FromResult(list);
+    }
+
+    public Task AddAsync(CompanionLink row, CancellationToken ct = default)
+    {
+        store.CompanionLinks.Add(row);
+        return Task.CompletedTask;
+    }
+
+    public void Remove(CompanionLink row) => store.CompanionLinks.Remove(row);
 }

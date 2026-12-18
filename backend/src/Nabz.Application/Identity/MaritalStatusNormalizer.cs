@@ -1,7 +1,7 @@
 /*
  File: backend/src/Nabz.Application/Identity/MaritalStatusNormalizer.cs
  Description: گزینه‌های کانونیکال تأهل + نرمال‌سازی اکسل/legacy (هم‌تراز کاتالوگ فرم)
- Parent Dependencies: —
+ Parent Dependencies: PersianTextNormalizer
  */
 
 using System.Text;
@@ -22,7 +22,8 @@ public static class MaritalStatusNormalizer
     public static string? Normalize(string? raw)
     {
         if (string.IsNullOrWhiteSpace(raw)) return null;
-        var s = NormalizePersianLetters(raw.Trim());
+        // حروف عربی هم‌شکل نباید گزینهٔ جدا بسازند
+        var s = PersianTextNormalizer.NormalizePersianLetters(raw.Trim());
         if (s.Length == 0) return null;
 
         if (s is "مطلقه" or "بیوه") return "ازدواج‌کرده";
@@ -38,19 +39,6 @@ public static class MaritalStatusNormalizer
             "مطلقه" or "بیوه" => "ازدواج‌کرده",
             _ => null
         };
-    }
-
-    private static string NormalizePersianLetters(string input)
-    {
-        var sb = new StringBuilder(input.Length);
-        foreach (var ch in input)
-        {
-            // ي عربی → ی؛ ك عربی → ک
-            if (ch == '\u064A') sb.Append('\u06CC');
-            else if (ch == '\u0643') sb.Append('\u06A9');
-            else sb.Append(ch);
-        }
-        return sb.ToString();
     }
 
     private static string CollapseForCompare(string s)

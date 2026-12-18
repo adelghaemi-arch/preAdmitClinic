@@ -1,18 +1,23 @@
 /*
  File: frontend/my/src/components/ClinicalFormsBuilder.tsx
- Description: سازنده فرم بالینی (ادمین کلینیک یا فرم اختصاصی پزشک)
+ Description: سازنده فرم بالینی سطح کلینیک — فقط Admin/Platform (UC-ADM-27)
  Parent Dependencies: lib/api/clinical-forms, types/clinic, form-engine
  */
 
 import { AppInput, AppTextarea } from "@/components/AppInput";
+import { FormJsonStudio } from "@/components/FormJsonStudio";
 import { TerminologyConceptPicker } from "@/components/TerminologyConceptPicker";
 import React, { useCallback, useEffect, useMemo, useState } from "react";
-import { CheckCircle2, Plus, Save, Trash2 } from "lucide-react";
+import { CheckCircle2, GitBranch, Plus, Save, Trash2 } from "lucide-react";
 import {
+  applyClinicalStructureFromJson,
+  downloadClinicalFormPackageJson,
   fetchClinicalFormStructure,
+  forkClinicalForm,
   listClinicalFormDefinitions,
   publishClinicalForm,
   saveClinicalDefinitionFromForm,
+  uploadClinicalFormPackageJson,
   type ClinicalFormSummaryApi,
 } from "@/lib/api/clinical-forms";
 import { mergeCodingFromConcept } from "@/lib/terminology-lookup";
@@ -22,8 +27,8 @@ import { randomUUID } from "@/lib/uuid";
 
 interface ClinicalFormsBuilderProps {
   clinicId: string;
-  /** ادمین کلینیک فرم OwnerScope=Clinic می‌سازد؛ پزشک فقط فرم اختصاصی خود */
-  asClinicAdmin: boolean;
+  /** همیشه true — طراحی فقط Admin/Platform با OwnerScope=Clinic؛ prop برای سازگاری فراخوانی ادمین */
+  asClinicAdmin?: boolean;
 }
 
 function emptyItem(sectionId: string, sortOrder: number): FormItemDefinition {
@@ -52,7 +57,8 @@ function emptyItem(sectionId: string, sortOrder: number): FormItemDefinition {
   };
 }
 
-export function ClinicalFormsBuilder({ clinicId, asClinicAdmin }: ClinicalFormsBuilderProps) {
+export function ClinicalFormsBuilder({ clinicId, asClinicAdmin = true }: ClinicalFormsBuilderProps) {
+  void asClinicAdmin;
   const [summaries, setSummaries] = useState<ClinicalFormSummaryApi[]>([]);
   const [selectedId, setSelectedId] = useState("");
   const [draft, setDraft] = useState<FormDefinition | null>(null);
@@ -60,6 +66,7 @@ export function ClinicalFormsBuilder({ clinicId, asClinicAdmin }: ClinicalFormsB
   const [notice, setNotice] = useState("");
   const [busy, setBusy] = useState(false);
   const [loadError, setLoadError] = useState("");
+  const [studioTab, setStudioTab] = useState<"visual" | "json">("visual");
 
   const reloadList = useCallback(async () => {
     if (!clinicId) return;
@@ -107,9 +114,7 @@ export function ClinicalFormsBuilder({ clinicId, asClinicAdmin }: ClinicalFormsB
     return draft.items.filter((i) => i.sectionId === sectionId).sort((a, b) => a.sortOrder - b.sortOrder);
   }, [draft, sectionId]);
 
-  const scopeHint = asClinicAdmin
-    ? "فرم‌های این تب در سطح کلینیک برای همه پزشکان قابل استفاده‌اند."
-    : "فقط فرم‌های اختصاصی شما در این لیست دیده می‌شوند؛ فرم کلینیک را ادمین تعریف می‌کند.";
+  const scopeHint = "فرم‌های این تب در سطح کلینیک برای همه پزشکان قابل استفاده‌اند.";
 
   const saveAll = async () => {
     if (!draft || !clinicId) return;
@@ -136,13 +141,30 @@ export function ClinicalFormsBuilder({ clinicId, asClinicAdmin }: ClinicalFormsB
     try {
       const id = await saveClinicalDefinitionFromForm(clinicId, draft);
       setSelectedId(id);
-      await publishClinicalForm(id);
-      setNotice("فرم بالینی منتشر شد و در صف بیمار ظاهر می‌شود.");
+      await publishClinicalForm(id, true);
+      setNotice("فرم بالینی منتشر و Active شد.");
       await reloadList();
       const refreshed = await fetchClinicalFormStructure(id);
       setDraft({ ...refreshed, status: "published" });
     } catch (e) {
       setNotice(e instanceof Error ? e.message : "انتشار ناموفق بود.");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const fork = async () => {
+    if (!selectedId) return;
+    setBusy(true);
+    try {
+      const created = await forkClinicalForm(selectedId);
+      setSelectedId(created.id);
+      await reloadList();
+      const refreshed = await fetchClinicalFormStructure(created.id);
+      setDraft(refreshed);
+      setNotice(`نسخهٔ پیش‌نویس ${toFaDigits(created.version)} ساخته شد.`);
+    } catch (e) {
+      setNotice(e instanceof Error ? e.message : "Fork ناموفق بود.");
     } finally {
       setBusy(false);
     }
@@ -154,7 +176,7 @@ export function ClinicalFormsBuilder({ clinicId, asClinicAdmin }: ClinicalFormsB
     const form: FormDefinition = {
       id,
       code: `clinical_${Date.now()}`,
-      title: asClinicAdmin ? "فرم بالینی کلینیک" : "فرم اختصاصی من",
+      title: "فرم بالینی کلینیک",
       version: 1,
       status: "draft",
       sortOrder: summaries.length + 1,
@@ -224,6 +246,54 @@ export function ClinicalFormsBuilder({ clinicId, asClinicAdmin }: ClinicalFormsB
           <Plus className="h-4 w-4" />
           فرم جدید
         </button>
+        <button type="button" disabled={!selectedId || busy} onClick={() => void fork()} className="secondary-button inline-flex items-center gap-1">
+          <GitBranch className="h-4 w-4" />
+          Fork نسخه
+        </button>
+        <button
+          type="button"
+          disabled={busy}
+          onClick={() => {
+            void (async () => {
+              try {
+                const blob = await downloadClinicalFormPackageJson(clinicId);
+                const url = URL.createObjectURL(blob);
+                const a = document.createElement("a");
+                a.href = url;
+                a.download = "clinical-form-package.json";
+                a.click();
+                URL.revokeObjectURL(url);
+              } catch (e) {
+                setNotice(e instanceof Error ? e.message : "خروجی بسته ناموفق بود.");
+              }
+            })();
+          }}
+          className="secondary-button"
+        >
+          خروجی JSON
+        </button>
+        <label className="secondary-button cursor-pointer">
+          ورود JSON
+          <input
+            type="file"
+            accept="application/json"
+            className="hidden"
+            onChange={(e) => {
+              const file = e.target.files?.[0];
+              e.target.value = "";
+              if (!file) return;
+              void (async () => {
+                try {
+                  await uploadClinicalFormPackageJson(clinicId, file);
+                  setNotice("بسته بالینی وارد شد.");
+                  await reloadList();
+                } catch (err) {
+                  setNotice(err instanceof Error ? err.message : "ورود بسته ناموفق بود.");
+                }
+              })();
+            }}
+          />
+        </label>
         <button type="button" disabled={!draft || busy} onClick={() => void saveAll()} className="secondary-button inline-flex items-center gap-1">
           <Save className="h-4 w-4" />
           ذخیره
@@ -256,6 +326,38 @@ export function ClinicalFormsBuilder({ clinicId, asClinicAdmin }: ClinicalFormsB
 
         {draft && (
           <div className="space-y-4 rounded-2xl border border-slate-200 bg-white p-4 lg:col-span-9">
+            <div className="flex flex-wrap gap-2">
+              <button
+                type="button"
+                onClick={() => setStudioTab("visual")}
+                className={`rounded-lg px-3 py-1.5 text-xs font-bold ${studioTab === "visual" ? "bg-teal-700 text-white" : "bg-slate-100 text-slate-700"}`}
+              >
+                ویرایش بصری
+              </button>
+              <button
+                type="button"
+                onClick={() => setStudioTab("json")}
+                className={`rounded-lg px-3 py-1.5 text-xs font-bold ${studioTab === "json" ? "bg-teal-700 text-white" : "bg-slate-100 text-slate-700"}`}
+              >
+                استودیو JSON
+              </button>
+            </div>
+
+            {studioTab === "json" ? (
+              <FormJsonStudio
+                form={draft}
+                disabled={busy}
+                onApply={async (doc) => {
+                  if (!selectedId) throw new Error("ابتدا فرم را ذخیره کنید.");
+                  await applyClinicalStructureFromJson(selectedId, doc);
+                  const refreshed = await fetchClinicalFormStructure(selectedId);
+                  setDraft(refreshed);
+                }}
+              />
+            ) : null}
+
+            {studioTab === "visual" ? (
+            <div className="space-y-4">
             <div className="grid gap-3 sm:grid-cols-2">
               <div>
                 <label className="mb-1 block text-xs font-bold text-slate-700">عنوان</label>
@@ -386,6 +488,8 @@ export function ClinicalFormsBuilder({ clinicId, asClinicAdmin }: ClinicalFormsB
                 <Plus className="inline h-3 w-3" /> سؤال در این بخش
               </button>
             </div>
+            </div>
+            ) : null}
           </div>
         )}
       </div>

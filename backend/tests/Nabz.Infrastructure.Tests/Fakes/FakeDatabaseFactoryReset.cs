@@ -49,6 +49,7 @@ public sealed class FakeDatabaseFactoryReset(InMemoryStore store) : IDatabaseFac
         store.SmsCampaignTemplates.Clear();
         store.ReportTemplates.Clear();
         store.ApiAbuseIncidents.Clear();
+        store.StaffNotices.Clear();
         return Task.CompletedTask;
     }
 }

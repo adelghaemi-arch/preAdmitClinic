@@ -20,6 +20,8 @@
 | UC-OWN-12 | آدرس محل سکونت در دموگرافیک | `residence_address` / `UPDATE_PATIENT_HOME` |
 | UC-OWN-13 | ویرایش پروفایل پرونده + سوابق | `PUT /api/patients/mine/profile` / photo / revisions |
 | UC-OWN-14 | مشاهده و تأیید خوداظهاری ایستگاه‌های مسیر | snapshot `pathwayItinerary` / `CONFIRM_PATHWAY_STATION` |
+| UC-OWN-15 | اعلام حضور ایستگاه روزمراجعه | `POST /api/day-visits/stations/{id}/check-in` |
+| UC-OWN-16 | رضایت کوتاه قبل از fraud capture | `RECORD_FRAUD_CONSENT` + sessionStorage |
 
 ---
 
@@ -321,4 +323,24 @@
 - **Na3.** تکرار confirm → idempotent؛ وضعیت تأییدشده می‌ماند.
 
 تیک خوداظهاری جایگزین تکمیل بالینی صف پذیرش/متخصص نمی‌شود.
+
+---
+
+### UC-OWN-15 — اعلام حضور ایستگاه روزمراجعه
+
+- **بازیگر:** Owner (+ Admin/Platform)
+- **هدف:** اعلام حضور روی ایستگاه waiting/pending روز → `checked_in` (بدون تغییر ترتیب صف)
+- **اکشن:** `POST /api/day-visits/stations/{id}/check-in`
+- **Nx1.** جدا از UC-OWN-14 خوداظهاری مسیر؛ بدون reorder.
+
+---
+
+### UC-OWN-16 — رضایت کوتاه قبل از fraud capture
+
+- **بازیگر:** Owner
+- **هدف:** قبل از شروع نشست ضدتقلب، رضایت کوتاه ثبت شود (زمان در sessionStorage / اکشن UI)
+- **پیش‌شرط:** `fraudWatch` روشن؛ گیت عکس
+- **پس‌شرط:** `RECORD_FRAUD_CONSENT`؛ بدون رضایت، `fraudWatch` شروع نمی‌شود
+- **Na1.** رد رضایت → فقط پرتره بدون فریم دوره‌ای تا رضایت داده شود
+- **Nx1.** بدون geofence کامل؛ جایگزین تشخیص پزشکی نیست
 

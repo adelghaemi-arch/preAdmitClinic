@@ -131,6 +131,7 @@ export function scopeSnapshot(snapshot: ClinicSnapshot, viewer?: SnapshotViewer 
       links: [],
       staff: [],
       patients: [],
+      staffNotices: [],
       platform: redactPlatform(snapshot, viewer.userId),
       clinicLocation: snapshot.clinicLocation,
       contracts: snapshot.contracts.map((contract) => ({
@@ -201,6 +202,7 @@ export function scopeSnapshot(snapshot: ClinicSnapshot, viewer?: SnapshotViewer 
     pathways: [],
     contracts: membershipContracts,
     pathwayLibrary: [],
+    staffNotices: [],
     platform: redactPlatform(snapshot, viewer.userId),
     clinicLocation: snapshot.clinicLocation,
     patients: visiblePatients.map((patient) => {

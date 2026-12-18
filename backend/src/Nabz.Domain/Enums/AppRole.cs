@@ -12,5 +12,7 @@ public enum AppRole
     Specialist = 2,
     Admin = 3,
     Supervisor = 4,
-    Platform = 5
+    Platform = 5,
+    /// <summary>پذیرش روز — صف، check-in، reorder (موج ۸+).</summary>
+    Reception = 6
 }

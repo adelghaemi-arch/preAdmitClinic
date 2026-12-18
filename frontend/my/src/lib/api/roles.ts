@@ -38,13 +38,15 @@ export function apiRoleToWorkspace(role: ApiAppRole): WorkspaceRole {
       return "supervisor";
     case "Platform":
       return "platform";
+    case "Reception":
+      return "reception";
     default:
       return "owner";
   }
 }
 
 export function primaryWorkspaceRole(roles: ApiAppRole[]): WorkspaceRole {
-  const order: ApiAppRole[] = ["Platform", "Admin", "Specialist", "Supervisor", "Owner"];
+  const order: ApiAppRole[] = ["Platform", "Admin", "Reception", "Specialist", "Supervisor", "Owner"];
   for (const r of order) {
     if (roles.includes(r)) return apiRoleToWorkspace(r);
   }

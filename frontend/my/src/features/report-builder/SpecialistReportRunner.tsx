@@ -1,6 +1,6 @@
 /*
  File: frontend/my/src/features/report-builder/SpecialistReportRunner.tsx
- Description: انتخاب قالب منتشرشده و اجرای گزارش برای بیمار (UC-SPC-14)؛ چاپ داخل ReportViewer
+ Description: نوار اجرای گزارش پرونده پزشک (UC-SPC-14)؛ چاپ داخل ReportViewer
  Parent Dependencies: api, ReportViewer, hasApiRole
  */
 
@@ -79,16 +79,18 @@ export function SpecialistReportRunner({ clinicId, patientServerId, visitId }: P
 
   return (
     <>
-      <div className="no-print flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-teal-100 bg-teal-50/60 p-4">
+      <div className="no-print flex flex-wrap items-center justify-between gap-3 border-b border-[#d5e3dc] pb-3">
         <div>
-          <h3 className="text-xs font-semibold text-teal-900">گزارش قالبی EMR</h3>
-          <p className="mt-1 text-[10px] text-teal-800/80">
-            اجرای قطعی قالب منتشرشده — چاپ از داخل پیش‌نمایش پس از اجرا
-          </p>
+          <h3 className="text-sm font-bold text-[#243d32]">گزارش پرونده</h3>
+          <p className="mt-0.5 text-[11px] text-[#5f7469]">قالب منتشرشده را اجرا و به‌صورت سند بالینی چاپ کنید</p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
+          <label className="sr-only" htmlFor="emr-report-template">
+            قالب گزارش
+          </label>
           <select
-            className="rounded-xl border border-teal-200 bg-white px-3 py-2 text-[11px]"
+            id="emr-report-template"
+            className="min-w-[12rem] rounded-lg border border-[#d5e3dc] bg-white px-3 py-2 text-[12px] text-[#243d32]"
             value={templateId}
             onChange={(e) => setTemplateId(e.target.value)}
             disabled={busy || !templates.length}
@@ -96,17 +98,22 @@ export function SpecialistReportRunner({ clinicId, patientServerId, visitId }: P
             {!templates.length ? <option value="">قالب منتشرشده‌ای نیست</option> : null}
             {templates.map((t) => (
               <option key={t.id} value={t.id}>
-                {t.title} ({t.code})
+                {t.title}
               </option>
             ))}
           </select>
-          <button type="button" className="primary-button" disabled={busy || !templateId} onClick={() => void run()}>
+          <button
+            type="button"
+            className="inline-flex items-center gap-1.5 rounded-lg bg-[#24795b] px-3.5 py-2 text-[12px] font-bold text-white hover:bg-[#1f684e] disabled:opacity-50"
+            disabled={busy || !templateId}
+            onClick={() => void run()}
+          >
             {busy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <FileSpreadsheet className="h-3.5 w-3.5" />}
-            اجرای گزارش
+            تهیه گزارش
           </button>
         </div>
       </div>
-      {error ? <p className="no-print text-[11px] text-rose-600">{error}</p> : null}
+      {error ? <p className="no-print mt-2 text-[11px] text-rose-600">{error}</p> : null}
       {model ? <ReportViewer model={model} onClose={() => setModel(null)} /> : null}
     </>
   );

@@ -16,8 +16,9 @@ import {
 } from "@/lib/api/auth";
 import { ApiError, clearApiSession, readApiToken } from "@/lib/api/http";
 import { guidToNumericId, primaryWorkspaceRole } from "@/lib/api/roles";
-import { normalizeMobile } from "@/lib/person-identity";
+import { displayFullName, normalizeMobile, splitPersonName } from "@/lib/person-identity";
 import { toLatinDigits } from "@/lib/persian";
+import { specialtyLabel } from "@/lib/specialty";
 import type { AppUserDto, WorkspaceRole } from "@/types/clinic";
 
 export const SESSION_COOKIE = "nabz_session";
@@ -36,16 +37,39 @@ export function normalizePhone(value: string): string {
 
 function meToUser(me: AuthMeDto): AppUserDto {
   const primary = primaryWorkspaceRole(me.roles);
+  const fromMe = {
+    firstName: (me.firstName ?? "").trim(),
+    lastName: (me.lastName ?? "").trim(),
+  };
+  // اگر API فقط fullName بدهد، برای هیدرات اولیه جدا می‌کنیم — ورودی UI همیشه دو فیلد است
+  const split = fromMe.firstName || fromMe.lastName ? fromMe : splitPersonName(me.fullName);
+  const firstName = split.firstName;
+  const lastName = split.lastName;
+  const specialistTitle = specialtyLabel(me.specialtyCode) ?? "پزشک";
   return {
     id: guidToNumericId(me.userId),
     serverId: me.userId,
     username: me.mobile,
-    fullName: me.fullName,
-    jobTitle: primary === "platform" ? "ادمین کل" : primary === "admin" ? "ادمین کلینیک" : primary === "specialist" ? "پزشک" : primary === "supervisor" ? "ناظر سازمان" : "سلامتجو",
+    firstName,
+    lastName,
+    fullName: displayFullName(firstName, lastName) || me.fullName,
+    jobTitle:
+      primary === "platform"
+        ? "ادمین کل"
+        : primary === "admin"
+          ? "ادمین کلینیک"
+          : primary === "specialist"
+            ? specialistTitle
+            : primary === "reception"
+              ? "پذیرش و هماهنگی"
+              : primary === "supervisor"
+                ? "ناظر سازمان"
+                : "سلامتجو",
     primaryRole: primary,
     medicalCouncilCode: "—",
     // فقط ادمین کل اجازهٔ ورود به workspace نقش‌های دیگر را دارد
     canAccessAllRoles: me.roles.includes("Platform"),
+    specialtyCode: me.specialtyCode ?? null,
   };
 }
 
@@ -191,12 +215,16 @@ export async function fetchOtpFixedModeEnabled(): Promise<boolean> {
 
 /** شماره‌های seed بک‌اند برای ورود سریع دمو (نه mock-store). ادمین کل عمداً اینجا نیست. */
 export function listOtpDemoLogins(): Array<{ name: string; phone: string; hint: string; kind: "patient" | "supervisor" }> {
-  // hint فقط فارسی — نام نقش API (Admin/…) به کاربر نشان داده نمی‌شود
+  // نام = FirstName + LastName seed (… تستی)؛ hint فقط فارسی نقش/تخصص
   return [
-    { name: "ادمین کلینیک", phone: "09120000001", hint: "نقش ادمین کلینیک", kind: "supervisor" },
-    { name: "پزشک نمونه", phone: "09120000002", hint: "نقش پزشک متخصص", kind: "supervisor" },
-    { name: "موبایل مشترک (انتخاب کدملی)", phone: "09123458910", hint: "دو سلامتجو روی یک شماره", kind: "patient" },
-    { name: "ناظر سازمانی نمونه", phone: "09123409876", hint: "نقش ناظر سازمان", kind: "supervisor" },
+    { name: "نیما تستی", phone: "09120000001", hint: "نقش ادمین کلینیک", kind: "supervisor" },
+    { name: "سارا تستی", phone: "09120000002", hint: "پزشک · قلب (مرتبط مردان)", kind: "supervisor" },
+    { name: "کامران تستی", phone: "09120000003", hint: "پزشک · عمومی (مرتبط مردان)", kind: "supervisor" },
+    { name: "بهرام تستی", phone: "09120000004", hint: "پزشک · قلب (مرتبط مردان)", kind: "supervisor" },
+    { name: "نازنین تستی", phone: "09120000005", hint: "پزشک · زنان (غیرمرتبط مردان)", kind: "supervisor" },
+    { name: "لیلا تستی", phone: "09120000006", hint: "نقش پذیرش و هماهنگی", kind: "supervisor" },
+    { name: "مریم / علی تستی", phone: "09123458910", hint: "دو سلامتجو روی یک شماره", kind: "patient" },
+    { name: "رضا تستی", phone: "09123409876", hint: "نقش ناظر سازمان", kind: "supervisor" },
   ];
 }
 

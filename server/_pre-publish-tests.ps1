@@ -125,10 +125,19 @@ function Invoke-RedirectedWithHeartbeat {
     $summary = Get-DotnetSummary $combined
     if (-not $summary) { $summary = "exit code $($proc.ExitCode)" }
 
+    # ExitCode گاهی بعد از Start-Process null می‌ماند؛ از خلاصهٔ dotnet هم استنتاج کن
+    $exitCode = if ($null -eq $proc.ExitCode) { -1 } else { [int]$proc.ExitCode }
+    if ($exitCode -lt 0) {
+        if ($summary -match '^Passed!') { $exitCode = 0 }
+        elseif ($summary -match '^Failed!') { $exitCode = 1 }
+        else { $exitCode = 1 }
+    }
+    elseif ($exitCode -eq 0 -and $summary -match '^Failed!') { $exitCode = 1 }
+
     Remove-Item -LiteralPath $suiteOut, $suiteErr -Force -ErrorAction SilentlyContinue
 
     return [pscustomobject]@{
-        Code     = [int]$proc.ExitCode
+        Code     = $exitCode
         Summary  = $summary
         Elapsed  = [math]::Round($sw.Elapsed.TotalSeconds, 1)
         Combined = $combined
@@ -239,7 +248,7 @@ if ($overall -eq "PASS") {
 }
 
 if ($overall -eq "PASS") {
-    $feDir = Join-Path $RepoRoot "frontend"
+    $feDir = Join-Path $RepoRoot "frontend\my"
     if (-not (Test-Path (Join-Path $feDir "package.json"))) {
         $results.FE.Status = "FAIL"; $results.FE.Code = "1"; $results.FE.Summary = "package.json not found"
         $overall = "FAIL"

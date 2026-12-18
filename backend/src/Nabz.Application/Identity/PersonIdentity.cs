@@ -1,6 +1,6 @@
 /*
  File: backend/src/Nabz.Application/Identity/PersonIdentity.cs
- Description: نام نمایشی، سن از تاریخ تولد، نرمال ارقام، اعتبارسنجی کدملی و موبایل (+98→09)
+ Description: نام نمایشی، سن از تاریخ تولد، نرمال ارقام، اعتبارسنجی کدملی و موبایل (+98→09)؛ پارس/فرمت تقویم شمسی بدون قید تولد
  Parent Dependencies: —
  */
 
@@ -257,5 +257,62 @@ public static class ShamsiBirthDateParser
         {
             return false;
         }
+    }
+}
+
+/// <summary>
+/// تاریخ شمسی تقویمی (مثلاً ReceptionDate HIS) — بدون قید سن/آیندهٔ تولد.
+/// فرمت کانونیکال فیلتر SQL: yyyy/MM/dd صفرپر.
+/// </summary>
+public static class ShamsiCalendarDate
+{
+    // بازهٔ بازتر از تولد؛ پوشش مراجعات تاریخی و نزدیک
+    private const int MinJy = 1300;
+    private const int MaxJy = 1500;
+
+    /// <summary>پارس سه جزء شمسی به میلادی؛ بدون رد آینده یا سن.</summary>
+    public static bool TryParseCalendarDate(string? raw, out DateOnly gregorian)
+    {
+        gregorian = default;
+        var text = DigitNormalizer.ToAsciiDigits(raw).Trim();
+        if (text.Length == 0) return false;
+
+        var parts = text
+            .Split(['/', '-', '.', ' ', '٫', '،'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+            .Select(p => p.Trim())
+            .Where(p => p.Length > 0)
+            .ToArray();
+        if (parts.Length != 3) return false;
+
+        if (!int.TryParse(parts[0], NumberStyles.Integer, CultureInfo.InvariantCulture, out var a) ||
+            !int.TryParse(parts[1], NumberStyles.Integer, CultureInfo.InvariantCulture, out var b) ||
+            !int.TryParse(parts[2], NumberStyles.Integer, CultureInfo.InvariantCulture, out var c))
+            return false;
+
+        // HIS ReceptionDate همیشه yyyy/MM/dd؛ ترتیب سال اول را ترجیح بده
+        int jy, jm, jd;
+        if (a is >= MinJy and <= MaxJy && b is >= 1 and <= 12 && c is >= 1 and <= 31)
+        {
+            jy = a; jm = b; jd = c;
+        }
+        else if (c is >= MinJy and <= MaxJy && a is >= 1 and <= 12 && b is >= 1 and <= 31)
+        {
+            jy = c; jm = a; jd = b;
+        }
+        else
+            return false;
+
+        return ShamsiBirthDateParser.JalaliToGregorian(jy, jm, jd, out gregorian);
+    }
+
+    /// <summary>میلادی → رشتهٔ شمسی صفرپر برای مقایسهٔ لغوی روی nvarchar ویو HIS.</summary>
+    public static string ToJalaliYmd(DateOnly gregorian)
+    {
+        var pc = new PersianCalendar();
+        var dt = gregorian.ToDateTime(TimeOnly.MinValue);
+        var jy = pc.GetYear(dt);
+        var jm = pc.GetMonth(dt);
+        var jd = pc.GetDayOfMonth(dt);
+        return string.Create(CultureInfo.InvariantCulture, $"{jy:0000}/{jm:00}/{jd:00}");
     }
 }

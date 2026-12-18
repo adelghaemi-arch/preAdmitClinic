@@ -170,6 +170,7 @@ export async function getClinicSnapshot(): Promise<ClinicSnapshot> {
     contracts: JSON.parse(JSON.stringify(mockStore.contracts)),
     forms: JSON.parse(JSON.stringify(mockStore.forms)),
     platform: JSON.parse(JSON.stringify(mockStore.platform)),
+    staffNotices: [],
     serverTime: new Date().toISOString(),
   };
 }

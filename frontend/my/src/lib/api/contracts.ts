@@ -1,6 +1,6 @@
 /*
  File: frontend/my/src/lib/api/contracts.ts
- Description: نگاشت قرارداد/اعضا از Nabz.Api (قیف + formStatus + submitted-form PDF)
+ Description: نگاشت قرارداد/اعضا + HIS staging/reconciliation/Enrich از Nabz.Api
  Parent Dependencies: api/http, api/roles, mock-contracts, types/clinic
  */
 
@@ -9,7 +9,7 @@ import { guidToNumericId } from "@/lib/api/roles";
 import { DEFAULT_PATHWAY_CODE, resolveHealthPathwayTitle } from "@/lib/health-pathway-titles";
 import { formatPersianDateLabel } from "@/lib/mock-contracts";
 import { ageFromBirthIso, displayFullName } from "@/lib/person-identity";
-import type { ContractMember, ContractPathwayRule, CorporateContract } from "@/types/clinic";
+import type { ContractDayQuota, ContractMember, ContractPathwayRule, CorporateContract } from "@/types/clinic";
 
 export interface ApiContractPathwayRuleDto {
   id: string;
@@ -71,6 +71,7 @@ export interface ApiContractMemberDto {
   intakeCompleted?: boolean;
   fatherName?: string | null;
   scheduledVisitDate?: string | null;
+  appointmentStatus?: string | null;
 }
 
 export interface ApiContractFunnelStatsDto {
@@ -85,6 +86,8 @@ export interface ApiContractFunnelStatsDto {
   linkedPatients: number;
   formDraft: number;
   formSubmitted: number;
+  smsDelayedCount?: number;
+  staleStageCount?: number;
 }
 
 function mapOnboarding(stage: string): ContractMember["onboardingStage"] {
@@ -175,9 +178,20 @@ export function mapApiMember(m: ApiContractMemberDto, contractNumericId: number)
     draftSymptoms: "",
     draftAllergies: "",
     draftMedications: "",
-    appointmentStatus: hasVisit ? "pinned" : "unscheduled",
-    scheduledDate: hasVisit ? visitIso : null,
-    scheduledLabel: hasVisit && visitIso ? formatPersianDateLabel(visitIso) : null,
+  appointmentStatus: ((): ContractMember["appointmentStatus"] => {
+    const raw = (m.appointmentStatus ?? "").trim();
+    if (
+      raw === "pinned" ||
+      raw === "auto_scheduled" ||
+      raw === "checked_in" ||
+      raw === "visit_done" ||
+      raw === "unscheduled"
+    )
+      return raw;
+    return hasVisit ? "pinned" : "unscheduled";
+  })(),
+  scheduledDate: hasVisit ? visitIso : null,
+  scheduledLabel: hasVisit && visitIso ? formatPersianDateLabel(visitIso) : null,
     callSentAt: null,
     linkedPatientId: m.linkedPatientId ? guidToNumericId(m.linkedPatientId) : null,
     linkedPatientServerId: m.linkedPatientId ? String(m.linkedPatientId) : null,
@@ -310,6 +324,52 @@ export async function fetchHisPatients(contractServerId: string): Promise<ApiHis
   return apiFetch(`/api/contracts/${encodeURIComponent(contractServerId)}/his-patients`);
 }
 
+export interface ApiHisReconciliationDto {
+  matchedCount: number;
+  hisOnlyCount: number;
+  rosterOnlyCount: number;
+  invalidCount: number;
+  matched: Array<{
+    stagingId: string;
+    memberId: string;
+    nationalId: string;
+    firstName: string;
+    lastName: string;
+    discrepancyJson?: string | null;
+    dataComplete: boolean;
+    missingFields: string[];
+  }>;
+  hisOnly: Array<{
+    stagingId: string;
+    nationalId?: string | null;
+    firstName: string;
+    lastName: string;
+    phoneRaw?: string | null;
+    genderNabz?: string | null;
+    matchStatus: string;
+    dataComplete: boolean;
+    missingFields: string[];
+  }>;
+  rosterOnly: Array<{
+    memberId: string;
+    nationalId: string;
+    firstName: string;
+    lastName: string;
+  }>;
+  invalid: Array<{
+    stagingId: string;
+    nationalId?: string | null;
+    firstName: string;
+    lastName: string;
+    matchStatus: string;
+    missingFields: string[];
+  }>;
+}
+
+export async function fetchHisReconciliation(contractServerId: string): Promise<ApiHisReconciliationDto> {
+  return apiFetch(`/api/contracts/${encodeURIComponent(contractServerId)}/his-reconciliation`);
+}
+
 export async function applyHisPatients(
   contractServerId: string,
   stagingIds: string[]
@@ -318,6 +378,139 @@ export async function applyHisPatients(
     method: "POST",
     body: { stagingIds },
   });
+}
+
+export interface ApiHisReceptionDto {
+  id: string;
+  externalReceptionId: string;
+  nationalId?: string | null;
+  firstName: string;
+  lastName: string;
+  phoneRaw?: string | null;
+  genderRaw?: string | null;
+  receptionDate?: string | null;
+  isCancelled: boolean;
+  personId?: string | null;
+  matchedMemberId?: string | null;
+  lastSyncedAt?: string | null;
+  hisInsuranceExternalId?: string | null;
+}
+
+export async function syncHisReceptions(
+  contractServerId: string,
+  from?: string | null,
+  to?: string | null
+): Promise<{ upserted: number; skipped: number; linkedPerson: number }> {
+  const qs = new URLSearchParams();
+  if (from) qs.set("from", from);
+  if (to) qs.set("to", to);
+  const q = qs.toString();
+  return apiFetch(
+    `/api/contracts/${encodeURIComponent(contractServerId)}/his-receptions/sync${q ? `?${q}` : ""}`,
+    { method: "POST" }
+  );
+}
+
+/** UC-ADM-40 — سقف روزانه */
+export interface ApiDayQuotaDto {
+  id: string;
+  contractId: string;
+  date: string;
+  totalCap: number;
+  genderFilter: string;
+  minAge?: number | null;
+  maxAge?: number | null;
+  fillFormula: string;
+  notes?: string | null;
+}
+
+export async function fetchDayQuotas(contractServerId: string): Promise<ApiDayQuotaDto[]> {
+  return apiFetch(`/api/contracts/${encodeURIComponent(contractServerId)}/day-quotas`);
+}
+
+export async function upsertDayQuota(
+  contractServerId: string,
+  body: {
+    date: string;
+    totalCap: number;
+    genderFilter?: string;
+    minAge?: number | null;
+    maxAge?: number | null;
+    fillFormula?: string;
+    notes?: string | null;
+  }
+): Promise<ApiDayQuotaDto> {
+  return apiFetch(`/api/contracts/${encodeURIComponent(contractServerId)}/day-quotas`, {
+    method: "PUT",
+    body,
+  });
+}
+
+export async function removeDayQuota(contractServerId: string, quotaId: string): Promise<void> {
+  await apiFetch(`/api/contracts/${encodeURIComponent(contractServerId)}/day-quotas/${encodeURIComponent(quotaId)}`, {
+    method: "DELETE",
+  });
+}
+
+export async function pinMemberDate(
+  memberServerId: string,
+  date: string | null,
+  sendCallSms = false
+): Promise<ApiContractMemberDto> {
+  return apiFetch(`/api/contracts/members/${encodeURIComponent(memberServerId)}/pin-date`, {
+    method: "PUT",
+    body: { date, sendCallSms },
+  });
+}
+
+export async function runDayAutoSchedule(
+  contractServerId: string,
+  quotaId: string,
+  sendCallSms = true
+): Promise<{ filledNow: number; remainingCap: number; stillUnscheduled: number; smsSent?: number }> {
+  const qs = sendCallSms ? "" : "?sendCallSms=false";
+  return apiFetch(
+    `/api/contracts/${encodeURIComponent(contractServerId)}/day-quotas/${encodeURIComponent(quotaId)}/auto-schedule${qs}`,
+    { method: "POST" }
+  );
+}
+
+export async function autoDistributeAllDayQuotas(
+  contractServerId: string,
+  sendCallSms = true
+): Promise<{ totalFilled: number; stillUnscheduled: number; smsSent: number }> {
+  const qs = sendCallSms ? "" : "?sendCallSms=false";
+  return apiFetch(
+    `/api/contracts/${encodeURIComponent(contractServerId)}/day-quotas/auto-distribute-all${qs}`,
+    { method: "POST" }
+  );
+}
+
+export async function clearDayAutoSchedule(contractServerId: string, date: string): Promise<{ cleared: number }> {
+  return apiFetch(`/api/contracts/${encodeURIComponent(contractServerId)}/day-quotas/clear-auto`, {
+    method: "POST",
+    body: { date },
+  });
+}
+
+export async function ensureDayVisit(memberServerId: string, date?: string | null): Promise<unknown[]> {
+  const qs = date ? `?date=${encodeURIComponent(date)}` : "";
+  return apiFetch(`/api/contracts/members/${encodeURIComponent(memberServerId)}/ensure-day-visit${qs}`, {
+    method: "POST",
+  });
+}
+
+export async function fetchHisReceptions(
+  contractServerId: string,
+  opts?: { memberId?: string; from?: string; to?: string; includeCancelled?: boolean }
+): Promise<ApiHisReceptionDto[]> {
+  const qs = new URLSearchParams();
+  if (opts?.memberId) qs.set("memberId", opts.memberId);
+  if (opts?.from) qs.set("from", opts.from);
+  if (opts?.to) qs.set("to", opts.to);
+  if (opts?.includeCancelled) qs.set("includeCancelled", "true");
+  const q = qs.toString();
+  return apiFetch(`/api/contracts/${encodeURIComponent(contractServerId)}/his-receptions${q ? `?${q}` : ""}`);
 }
 
 export interface PagedMembersResult {
@@ -334,10 +527,34 @@ interface ApiPagedMembersDto {
   totalCount: number;
 }
 
-/** فقط متادیتای قراردادها — بدون N+1 اعضا (اعضا جدا و صفحه‌ای لود می‌شوند) */
+/** فقط متادیتای قراردادها — بدون N+1 اعضا؛ سقف روزانه موازی لود می‌شود (UC-ADM-40). */
 export async function fetchClinicContracts(clinicId: string): Promise<CorporateContract[]> {
   const list = await apiFetch<ApiContractDto[]>(`/api/contracts?clinicId=${encodeURIComponent(clinicId)}`);
-  return list.map((c) => mapApiContract(c, []));
+  const mapped = list.map((c) => mapApiContract(c, []));
+  await Promise.all(
+    mapped.map(async (c) => {
+      if (!c.serverId) return;
+      try {
+        const quotas = await fetchDayQuotas(c.serverId);
+        c.dayQuotas = quotas.map((q) => ({
+          id: q.id,
+          date: String(q.date).slice(0, 10),
+          persianLabel: formatPersianDateLabel(String(q.date).slice(0, 10)),
+          totalCap: q.totalCap,
+          genderFilter: q.genderFilter === "مرد" || q.genderFilter === "زن" ? q.genderFilter : "همه",
+          minAge: q.minAge ?? null,
+          maxAge: q.maxAge ?? null,
+          fillFormula: (["age_desc", "onboarded_first", "roster_order", "department_balanced"].includes(q.fillFormula)
+            ? q.fillFormula
+            : "age_desc") as ContractDayQuota["fillFormula"],
+          notes: q.notes ?? "",
+        }));
+      } catch {
+        c.dayQuotas = [];
+      }
+    })
+  );
+  return mapped;
 }
 
 export async function fetchContractMembersPaged(

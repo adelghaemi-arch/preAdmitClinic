@@ -82,6 +82,8 @@ public class ContractMember : EntityBase
     public string? IntroducedMobile { get; set; }
     /// <summary>تاریخ مراجعه برنامه‌ریزی‌شده از اکسل/رستر — بنر پیش‌پذیرش Owner.</summary>
     public DateOnly? ScheduledVisitDate { get; set; }
+    /// <summary>UC-ADM-41 — unscheduled|pinned|auto_scheduled|checked_in|visit_done</summary>
+    public string AppointmentStatus { get; set; } = ContractAppointmentStatuses.Unscheduled;
 }
 
 public class ContractPathwayRule : EntityBase

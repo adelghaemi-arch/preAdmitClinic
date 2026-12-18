@@ -10,9 +10,15 @@
 - نقش پذیرش عملیاتی
 - همراه سلامتجو و لینک دسترسی
 
-## چشم‌انداز قفل‌شده — روزمراجعه / پذیرش (V2)
+## چشم‌انداز قفل‌شده — روزمراجعه / پذیرش (V2→V3)
 
-پذیرش حضور بیمار را **درک و تأیید** می‌کند؛ کلینیک پس از پذیرش، **مرکز هدایت و کنترل** بیماران پذیرش‌شده است. دکمه‌های لحظه‌ای اقدام پس از حدود **۳ ثانیه** از UI حذف می‌شوند (transient confirm). با تأیید پذیرش یا پزشک (یا نقش مجاز مسیر)، بیمار به **مسیر بعدی** هدایت می‌شود — نه با نگه‌داشتن دکمهٔ دائمی فراخوان/اتمام. جزئیات UC: [`use-cases/03-reception.md`](use-cases/03-reception.md) و [`activity-diagrams/02-queue-presence-visit.md`](activity-diagrams/02-queue-presence-visit.md).
+پذیرش حضور بیمار را **درک و تأیید** می‌کند؛ کلینیک پس از پذیرش، **مرکز هدایت و کنترل** بیماران پذیرش‌شده است. دکمه‌های لحظه‌ای اقدام پس از حدود **۳ ثانیه** از UI حذف می‌شوند (transient confirm). با تأیید پذیرش یا پزشک (یا نقش مجاز مسیر)، بیمار به **مسیر بعدی** هدایت می‌شود — نه با نگه‌داشتن دکمهٔ دائمی فراخوان/اتمام.
+
+**موج ۸ Block 1 (زنده):** checkin-new / reorder مسیر بیمار / assign مطب — [`../use-cases/06-reception.md`](../use-cases/06-reception.md). باقیمانده (صف اتاق، اعلان، JWT Reception، پاراکلینیک، closeout): [`use-cases/03-reception.md`](use-cases/03-reception.md) و [`activity-diagrams/02-queue-presence-visit.md`](activity-diagrams/02-queue-presence-visit.md).
+
+## چشم‌انداز — HisReception بیمارستان و EMR
+
+جدا از صف V2 و جدا از `ClinicalVisit` نفس: آینهٔ پذیرش HIS (`ReceptionId`)، چند مراجعه per بیمار، گزارش نتیجه per مراجعه یا per حوزه. سند: [`his-reception-emr.md`](his-reception-emr.md) · تحلیل ویوها: [`../../shared/integration-his-view-reality-map.md`](../../shared/integration-his-view-reality-map.md).
 
 ## فایل‌ها
 
@@ -23,6 +29,7 @@
 | [use-cases/02-companion.md](use-cases/02-companion.md) | همراه سلامتجو |
 | [use-cases/03-reception.md](use-cases/03-reception.md) | پذیرش و هماهنگی / صف |
 | [use-cases/05-paraclinic.md](use-cases/05-paraclinic.md) | پاراکلینیک |
+| [his-reception-emr.md](his-reception-emr.md) | HisReception + گزارش EMR (چشم‌انداز) |
 
 ### دیاگرام فعالیت
 

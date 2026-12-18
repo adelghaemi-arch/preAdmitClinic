@@ -38,7 +38,7 @@ public sealed class FormPackageSmokeTests : IClassFixture<NabzApiFactory>
         Assert.Equal(HttpStatusCode.OK, export.StatusCode);
         var package = await export.Content.ReadFromJsonAsync<JsonElement>(JsonOpts);
         Assert.True(package.TryGetProperty("schemaVersion", out var ver));
-        Assert.Equal(2, ver.GetInt32());
+        Assert.Equal(3, ver.GetInt32());
         Assert.True(package.TryGetProperty("forms", out var formsEl));
         Assert.True(formsEl.GetArrayLength() >= 1);
 

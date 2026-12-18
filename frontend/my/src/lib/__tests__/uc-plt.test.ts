@@ -154,7 +154,8 @@ describe("UC-PLT-15", () => {
       expect(d.name).not.toMatch(englishRole);
     }
     expect(demos.find((d) => d.phone === "09120000001")?.hint).toBe("نقش ادمین کلینیک");
-    expect(demos.find((d) => d.phone === "09120000002")?.hint).toBe("نقش پزشک متخصص");
+    expect(demos.find((d) => d.phone === "09120000002")?.hint).toContain("قلب");
+    expect(demos.find((d) => d.phone === "09120000005")?.hint).toContain("زنان");
     expect(demos.find((d) => d.phone === "09123409876")?.hint).toBe("نقش ناظر سازمان");
   });
 

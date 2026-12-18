@@ -1,10 +1,11 @@
 /*
  File: frontend/my/src/lib/api/patients.ts
- Description: API بیمار — جستجو/chart پزشک، آدرس منزل، پروفایل Owner/Admin، سوابق، snapshot پیش‌پذیرش
- Parent Dependencies: api/http.ts
+ Description: API بیمار — جستجو/chart پزشک، آدرس منزل، پروفایل، تاریخچه HisReception پرونده
+ Parent Dependencies: api/http.ts, api/contracts (Dto)
  */
 
 import { apiFetch, ApiError } from "@/lib/api/http";
+import type { ApiHisReceptionDto } from "@/lib/api/contracts";
 
 /** DTO بیمار از Search/Get (camelCase API) */
 export interface ApiPatientDto {
@@ -33,6 +34,23 @@ export interface ApiDocumentGroupSummaryDto {
   fileCount: number;
 }
 
+export interface ClinicalChartFilledAnswerApi {
+  itemCode: string;
+  labelFa: string;
+  valueCode?: string | null;
+  valueRaw?: string | null;
+  notes?: string | null;
+  isRedFlag?: boolean;
+  hasNotes?: boolean;
+  isSpecial?: boolean;
+}
+
+export interface ClinicalChartSectionApi {
+  sectionCode: string;
+  sectionTitle: string;
+  answers: ClinicalChartFilledAnswerApi[];
+}
+
 export interface ClinicalChartSummaryApi {
   responseId: string;
   formId: string;
@@ -42,6 +60,9 @@ export interface ClinicalChartSummaryApi {
   status: string;
   submittedAt?: string | null;
   filledCount: number;
+  /** کل آیتم‌های قابل‌پاسخ (منهای skip) — برای نمایش ناقص */
+  itemCount?: number;
+  filledSections?: ClinicalChartSectionApi[];
 }
 
 export interface PatientChartApi {
@@ -64,9 +85,33 @@ export async function searchPatients(clinicId: string, q?: string | null, take =
   return apiFetch<ApiPatientDto[]>(`/api/patients/search?${params.toString()}`);
 }
 
-/** UC-SPC-04 — chart پزشکی (متا + وضعیت فرم + خلاصه مدارک) */
+/** UC-SPC-04 — chart پزشکی (shell سبک؛ خلاصه بالینی جدا) */
 export async function fetchPatientChart(patientId: string): Promise<PatientChartApi> {
   return apiFetch<PatientChartApi>(`/api/patients/${encodeURIComponent(patientId)}/chart`);
+}
+
+/** خلاصه فرم‌های visit باز — lazy بعد از shell */
+export async function fetchClinicalChartSummaries(
+  patientId: string
+): Promise<ClinicalChartSummaryApi[]> {
+  return apiFetch<ClinicalChartSummaryApi[]>(
+    `/api/patients/${encodeURIComponent(patientId)}/clinical-summaries`
+  );
+}
+
+/** UC-SPC-22 / UC-ADM-37 — تاریخچه مراجعات HIS فقط‌خواندنی روی پرونده */
+export async function fetchPatientHisReceptions(
+  patientId: string,
+  opts?: { from?: string; to?: string; includeCancelled?: boolean }
+): Promise<ApiHisReceptionDto[]> {
+  const qs = new URLSearchParams();
+  if (opts?.from) qs.set("from", opts.from);
+  if (opts?.to) qs.set("to", opts.to);
+  if (opts?.includeCancelled) qs.set("includeCancelled", "true");
+  const q = qs.toString();
+  return apiFetch(
+    `/api/patients/${encodeURIComponent(patientId)}/his-receptions${q ? `?${q}` : ""}`
+  );
 }
 
 /** استعلام کدملی — UC-SPC-03 */
@@ -151,6 +196,8 @@ export interface OwnerIntakeSnapshotApi {
     journeyIntroSeen?: boolean;
     fatherName?: string | null;
     scheduledVisitDate?: string | null;
+    /** UC-OWN-17 — QR برای اتصال همراه */
+    qrToken?: string | null;
   };
   formStatus?: string | null;
   formId?: string | null;

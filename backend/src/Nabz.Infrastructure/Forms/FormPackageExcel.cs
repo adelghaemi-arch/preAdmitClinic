@@ -24,7 +24,10 @@ public static class FormPackageExcel
             f.Status,
             f.SortOrder,
             WarningText = f.WarningText ?? "",
-            TargetAudienceJson = f.TargetAudienceJson
+            TargetAudienceJson = f.TargetAudienceJson,
+            ActiveVersion = f.Channel?.ActiveVersion?.ToString() ?? "",
+            PreviewVersion = f.Channel?.PreviewVersion?.ToString() ?? "",
+            SchemaVersion = package.SchemaVersion
         }));
 
         var sections = wb.Worksheets.Add("Sections");
@@ -137,15 +140,20 @@ public static class FormPackageExcel
                     string.IsNullOrWhiteSpace(Cell(ir, 13)) ? "{}" : Cell(ir, 13)));
             }
 
+            int? activeVer = Int(row, 8) is var av and > 0 ? av : null;
+            int? previewVer = Int(row, 9) is var pv and > 0 ? pv : null;
             forms.Add(new FormPackageFormDto(
                 code, Cell(row, 2), Int(row, 3) is var v and > 0 ? v : 1,
                 string.IsNullOrWhiteSpace(Cell(row, 4)) ? "published" : Cell(row, 4),
                 Int(row, 5), NullIfEmpty(Cell(row, 6)),
                 string.IsNullOrWhiteSpace(Cell(row, 7)) ? "{}" : Cell(row, 7),
-                sections, items));
+                sections, items, null,
+                activeVer is not null || previewVer is not null
+                    ? new FormPackageChannelDto(activeVer, previewVer)
+                    : null));
         }
 
-        return new FormPackageDto(2, forms);
+        return new FormPackageDto(3, forms);
     }
 
     private static string? BuildRuleJson(string field, string op, string value)

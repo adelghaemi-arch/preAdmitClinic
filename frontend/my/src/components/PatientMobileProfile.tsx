@@ -50,6 +50,10 @@ import { QrCodeVisual } from "./QrCodeVisual";
 import { PrintableEmrReport } from "./PrintableEmrReport";
 import { PreAdmitFormRenderer } from "./PreAdmitFormRenderer";
 import { HoldToConfirmButton } from "./HoldToConfirmButton";
+import { fetchPatientDayVisits } from "@/lib/api/day-visits";
+import { mapDayVisitToStation } from "@/lib/day-visit-map";
+import { V2_DAY_BRIDGE_ENABLED } from "@/lib/workspace";
+import type { VisitStationDto } from "@/types/clinic";
 
 type MobileTab = "journey" | "intake" | "wayfinding" | "emr";
 
@@ -85,9 +89,38 @@ export function PatientMobileProfile({
   hideTabBar = false,
   lockNonIntakeTabs = false,
 }: PatientMobileProfileProps) {
-  const patient: PatientFullDto | undefined =
+  const basePatient: PatientFullDto | undefined =
     snapshot.patients.find((p) => p.id === selectedPatientId) ??
     snapshot.patients[0];
+
+  // UC-OWN-15 — ایستگاه‌های روز از API (نه mock عددی)
+  const [dayStations, setDayStations] = useState<VisitStationDto[]>([]);
+
+  useEffect(() => {
+    const sid = basePatient?.serverId;
+    if (!V2_DAY_BRIDGE_ENABLED || !sid) {
+      setDayStations([]);
+      return;
+    }
+    let cancelled = false;
+    void fetchPatientDayVisits(sid)
+      .then((rows) => {
+        if (cancelled) return;
+        setDayStations(rows.map((r) => mapDayVisitToStation(r, basePatient!.id)));
+      })
+      .catch(() => {
+        if (!cancelled) setDayStations([]);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [basePatient?.serverId, basePatient?.id]);
+
+  const patient: PatientFullDto | undefined = useMemo(() => {
+    if (!basePatient) return undefined;
+    if (dayStations.length === 0) return basePatient;
+    return { ...basePatient, stations: dayStations };
+  }, [basePatient, dayStations]);
 
   const [activeTab, setActiveTab] = useState<MobileTab>(initialTab);
   const [showQrScannerModal, setShowQrScannerModal] = useState(false);
@@ -189,29 +222,26 @@ export function PatientMobileProfile({
   const hasDental = patient.stations.some((s) => s.roomCode === "DENTAL");
   const hasRadiology = patient.stations.some((s) => s.roomCode === "RADIO");
 
+  // کیوسک/سوییچ QR — به API وصل نیست؛ مسیر ساختگی حذف شد (موج ۷)
   const handleQrTokenLookup = (e: React.FormEvent) => {
     e.preventDefault();
-    const cleaned = qrInputToken.trim().toUpperCase();
-    const found = snapshot.patients.find(
-      (p) => p.qrToken.toUpperCase() === cleaned
-    );
-    if (found) {
-      onSelectPatient(found.id);
-      setShowQrScannerModal(false);
-      setQrInputToken("");
-      setQrError("");
-    } else {
-      setQrError("کد QR پذیرش یافت نشد. یکی از کارت‌های پذیرش زیر را لمس کنید.");
-    }
+    setQrError("ورود با اسکن QR پذیرش هنوز به سامانه وصل نشده است.");
   };
 
   // نقشه فقط ایستگاه‌های فعال کاتالوگ را نشان می‌دهد (UC-ADM-25)
   const roomsOnFloor = activeClinicRooms(snapshot.rooms).filter((r) => r.floor === selectedFloor);
 
   const membership = findActiveContractMembership(snapshot.contracts, patient.nationalId);
+  const clinicRow =
+    snapshot.platform.clinics.find((c) => c.isCurrentTenant) ?? snapshot.platform.clinics[0];
+  const coordinationPhone =
+    clinicRow?.preAdmitSupportPhone?.trim() ||
+    clinicRow?.adminPhone?.trim() ||
+    snapshot.platform.settings.supportPhone?.trim() ||
+    "";
   const roadmapStages = buildHealthRoadmap(patient, membership?.member ?? null, {
-    pathways: snapshot.pathways,
-    rooms: snapshot.rooms,
+    catalog: { pathways: snapshot.pathways, rooms: snapshot.rooms },
+    coordinationPhone,
   });
   const roadmap = roadmapProgress(
     roadmapStages,
@@ -641,7 +671,8 @@ export function PatientMobileProfile({
                           onAction({
                             action: "PATIENT_STATION_CHECKIN",
                             patientId: patient.id,
-                            stationId: activeStation.id,
+                            stationId: activeStation.serverId ?? activeStation.id,
+                            stationServerId: activeStation.serverId,
                           })
                         }
                         className="col-span-2 flex items-center justify-center gap-2 rounded-xl bg-sky-600 py-3 text-xs font-extrabold text-white shadow-sm transition hover:bg-sky-700 disabled:opacity-50"
@@ -811,7 +842,8 @@ export function PatientMobileProfile({
                                 onAction({
                                   action: "PATIENT_STATION_CHECKIN",
                                   patientId: patient.id,
-                                  stationId: st.id,
+                                  stationId: st.serverId ?? st.id,
+                                  stationServerId: st.serverId,
                                 })
                               }
                               className="mt-2.5 inline-flex items-center gap-1.5 rounded-lg bg-sky-600 px-3 py-1.5 text-[11px] font-bold text-white hover:bg-sky-700"
@@ -1119,18 +1151,14 @@ export function PatientMobileProfile({
                 </button>
               </div>
 
-              {/* Pre-admit accompanying documents */}
-              <div className="rounded-2xl border border-slate-200 bg-white p-3.5">
-                <div className="flex items-center gap-2 text-xs font-extrabold text-slate-900">
-                  <FileUp className="h-4 w-4 text-teal-600" />
-                  مدارک و نتایج ارسالی (
-                  {toFaDigits(patient.intakeDocuments?.length ?? 0)})
-                </div>
-                {(patient.intakeDocuments?.length ?? 0) === 0 ? (
-                  <p className="mt-2 text-xs text-slate-500">
-                    هنوز مدرک یا نتیجه‌ای در پیش‌پذیرش ارسال نشده است.
-                  </p>
-                ) : (
+              {/* کارت خالی با شمارندهٔ صفر نشان داده نمی‌شود — فقط وقتی محتوا هست */}
+              {(patient.intakeDocuments?.length ?? 0) > 0 && (
+                <div className="rounded-2xl border border-slate-200 bg-white p-3.5">
+                  <div className="flex items-center gap-2 text-xs font-extrabold text-slate-900">
+                    <FileUp className="h-4 w-4 text-teal-600" />
+                    مدارک و نتایج ارسالی (
+                    {toFaDigits(patient.intakeDocuments!.length)})
+                  </div>
                   <div className="mt-3 space-y-3">
                     {patient.intakeDocuments!.map((group) => (
                       <div
@@ -1157,23 +1185,16 @@ export function PatientMobileProfile({
                       </div>
                     ))}
                   </div>
-                )}
-              </div>
-
-              {/* Paraclinic Results Section */}
-              <div className="rounded-2xl border border-slate-200 bg-white p-3.5">
-                <div className="flex items-center gap-2 text-xs font-extrabold text-slate-900">
-                  <FlaskConical className="h-4 w-4 text-sky-600" />
-                  نتایج آزمایشگاه و نوار قلب امروز (
-                  {toFaDigits(patient.paraclinicResults.length)})
                 </div>
+              )}
 
-                {patient.paraclinicResults.length === 0 ? (
-                  <p className="mt-2 text-xs text-slate-500">
-                    جواب آزمایش یا نوار قلب شما به محض بارگذاری در واحد پاراکلینیک
-                    در این قسمت نمایش داده می‌شود.
-                  </p>
-                ) : (
+              {patient.paraclinicResults.length > 0 && (
+                <div className="rounded-2xl border border-slate-200 bg-white p-3.5">
+                  <div className="flex items-center gap-2 text-xs font-extrabold text-slate-900">
+                    <FlaskConical className="h-4 w-4 text-sky-600" />
+                    نتایج آزمایشگاه و نوار قلب امروز (
+                    {toFaDigits(patient.paraclinicResults.length)})
+                  </div>
                   <div className="mt-3 space-y-3">
                     {patient.paraclinicResults.map((res) => (
                       <div
@@ -1226,29 +1247,22 @@ export function PatientMobileProfile({
 
                         {res.attachmentUrl && (
                           <div className="mt-2 overflow-hidden rounded-lg border border-slate-200 bg-white">
-                            {/* eslint-disable-next-line @next/next/no-img-element */}
                             <ResultAttachment url={res.attachmentUrl} title={res.title} fileName={res.fileName} />
                           </div>
                         )}
                       </div>
                     ))}
                   </div>
-                )}
-              </div>
-
-              {/* Specialist Diagnoses & Prescriptions */}
-              <div className="rounded-2xl border border-slate-200 bg-white p-3.5">
-                <div className="flex items-center gap-2 text-xs font-extrabold text-slate-900">
-                  <Stethoscope className="h-4 w-4 text-emerald-600" />
-                  تشخیص‌های متخصصین و نسخه‌های دارویی امروز (
-                  {toFaDigits(patient.clinicalNotes.length)})
                 </div>
+              )}
 
-                {patient.clinicalNotes.length === 0 ? (
-                  <p className="mt-2 text-xs text-slate-500">
-                    هنوز تشخیص و نسخه‌ای توسط متخصصین امروز ثبت نشده است.
-                  </p>
-                ) : (
+              {patient.clinicalNotes.length > 0 && (
+                <div className="rounded-2xl border border-slate-200 bg-white p-3.5">
+                  <div className="flex items-center gap-2 text-xs font-extrabold text-slate-900">
+                    <Stethoscope className="h-4 w-4 text-emerald-600" />
+                    تشخیص‌های متخصصین و نسخه‌های دارویی امروز (
+                    {toFaDigits(patient.clinicalNotes.length)})
+                  </div>
                   <div className="mt-3 space-y-3">
                     {patient.clinicalNotes.map((note) => (
                       <div
@@ -1292,8 +1306,16 @@ export function PatientMobileProfile({
                       </div>
                     ))}
                   </div>
+                </div>
+              )}
+
+              {(patient.intakeDocuments?.length ?? 0) === 0 &&
+                patient.paraclinicResults.length === 0 &&
+                patient.clinicalNotes.length === 0 && (
+                  <p className="rounded-xl border border-dashed border-slate-200 bg-white px-3 py-4 text-center text-xs text-slate-500">
+                    هنوز مدرک، نتیجه پاراکلینیک یا تشخیصی برای امروز ثبت نشده است.
+                  </p>
                 )}
-              </div>
             </div>
           )}
         </div>
@@ -1372,13 +1394,13 @@ export function PatientMobileProfile({
         </nav>)}
       </div>
 
-      {/* Passwordless QR Admission Switcher Modal */}
+      {/* QR — نمایش کد خود بیمار؛ سوییچ کیوسک هنوز وصل نشده */}
       {showQrScannerModal && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 p-4 backdrop-blur-xs">
           <div className="w-full max-w-md rounded-2xl border border-slate-200 bg-white p-5 shadow-2xl">
             <div className="flex items-center justify-between">
               <h3 className="text-sm font-extrabold text-slate-900">
-                ورود سریع سلامتجو با اسکن QR کد پذیرش (بدون رمز عبور)
+                کد پذیرش شما
               </h3>
               <button
                 type="button"
@@ -1388,6 +1410,10 @@ export function PatientMobileProfile({
                 بستن
               </button>
             </div>
+
+            <p className="mt-2 rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-[11px] font-semibold text-amber-900">
+              ورود/سوییچ بیمار با اسکن QR کیوسک هنوز به سامانه وصل نشده است.
+            </p>
 
             <div className="mt-3 flex justify-center">
               <QrCodeVisual token={patient.qrToken} size={120} />
@@ -1399,14 +1425,16 @@ export function PatientMobileProfile({
                 dir="ltr"
                 value={qrInputToken}
                 onChange={(e) => setQrInputToken(e.target.value)}
-                placeholder="NBZ-1404-401"
-                className="flex-1 rounded-xl border border-slate-200 px-3 py-2 font-mono text-xs"
+                placeholder="کد پذیرش"
+                disabled
+                className="flex-1 rounded-xl border border-slate-200 px-3 py-2 font-mono text-xs opacity-60"
               />
               <button
                 type="submit"
-                className="rounded-xl bg-sky-600 px-4 py-2 text-xs font-bold text-white hover:bg-sky-700"
+                disabled
+                className="rounded-xl bg-slate-300 px-4 py-2 text-xs font-bold text-slate-600"
               >
-                ورود با کد
+                وصل نشده
               </button>
             </form>
             {qrError && (

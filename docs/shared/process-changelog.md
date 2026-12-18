@@ -9,6 +9,205 @@
 
 # Changelog فرایندی
 
+## ۱۴۰۵/۰۹/۲۶ — برچسب روز نسبی روی کارت فرم جلسه (UC-SPC-15)
+
+- به‌جای `formCode · ساعت`: بعد از عنوان فقط امروز/دیروز/پریروز/۳…۱۰ روز پیش یا تاریخ جلالی.
+
+## ۱۴۰۵/۰۹/۲۶ — تم کهربایی برای مورد خاص بدون توضیح (UC-SPC-15)
+
+- ردیف `isSpecial` (مثل «سابقه دارد» یا بله بدون notes) همان کادر کهربایی توضیح را می‌گیرد + بج «مورد خاص».
+
+## ۱۴۰۵/۰۹/۲۶ — یک مدل خلاصه پاسخ برای پیش‌پذیرش و chart (UC-SPC-15)
+
+- `FormSummarySectionList` + `FormSummaryViewToggle` مشترک؛ chart دیگر markup جدا ندارد.
+- `clinicalChartSectionsToBundles` دادهٔ جلسه را به همان bundle پیش‌پذیرش می‌برد.
+
+## ۱۴۰۵/۰۹/۲۶ — select مثبت سوابق در خلاصه chart (UC-SPC-15)
+
+- «سابقه دارد» / «مصرف دارد» / «دارد» در خلاصه فرم جلسه `isSpecial` (مورددار)؛ «ندارد» عادی می‌ماند.
+- مود اولویت بالینی فقط مورددارها را نشان می‌دهد؛ هم‌تراز تأکید yes در پیش‌پذیرش.
+- تست: `UC_SPC_15_SelectAffirmativeHistory_IsSpecial_NotNegative` + FE chart-brief.
+
+## ۱۴۰۵/۰۹/۲۶ — اعلان خلاصه پیش‌پذیرش غایب (UC-ADM-48 / UC-PLT-19)
+
+- پیام UI: «خلاصه پرسشنامه پیش‌پذیرش در وضعیت تحلیل اولیه بوده و در پرونده نیست.»
+- جدول `StaffNotices`؛ Ensure هنگام chart/intake-status و seed برای IntakeCompleted بدون Submitted.
+- زنگ هدر Admin/Platform: `GET/POST /api/staff-notices*`؛ مخاطب `Admin,Platform`.
+- تست: `UcAdm48_StaffNoticePreadmitMissingTests` + FE `UC-ADM-48` / `UC-PLT-19`.
+
+## ۱۴۰۵/۰۹/۲۶ — پیش‌پذیرش chart: resolve با FormCode + پیام دادهٔ گم‌شده (UC-SPC-05)
+
+- chart/`GET forms/responses`: پاسخ Submitted روی نسخهٔ قبلی همان Code پیدا می‌شود؛ Active FormId به‌تنهایی کافی نیست.
+- مخاطب Active بر اساس جنسیت/سن؛ پیام UI وقتی خلاصه نیست کوتاه و غیر فنی است.
+- تست: `UC_SPC_05_SubmittedOnPriorVersion_ResolvedViaFormCode`.
+
+## ۱۴۰۵/۰۹/۲۶ — خلاصه فرم جلسه: پر/ناقص + مرور پاسخ‌ها (UC-SPC-15)
+
+- chart: `itemCount` + `filledSections` فقط تخصصی (بدون دموگرافیک/متا)؛ `isSpecial`/`isRedFlag`/`hasNotes`.
+- UI: بج «تکمیل · ناقص» تخصصی؛ باز کردن کارت با سوئیچ «اولویت بالینی | یافته‌های تخصصی» مثل پیش‌پذیرش.
+- تست: `UC_SPC_15_GetChart_IncludesOpenVisitClinicalSummaries` + `filterClinicalChartSectionsForGlance`.
+
+## ۱۴۰۵/۰۹/۲۶ — شماره پرسنلی ≠ GUID پرونده (UC-SPC-11)
+
+- seed ویزیت: `VH_personnel` دیگر umls مشترک با `VH_recordId` ندارد؛ aiTag=`personnelCode`.
+- hydrate: GUID روی فیلد پرسنلی از concept مشترک قدیمی پیش‌پر نمی‌شود؛ فرانت هم GUID آلوده را خالی می‌کند.
+- تست: `UC_SPC_11_Personnel_DoesNotPrefillSharedRecordGuid` + strip در `uc-spc-clinical-forms`.
+
+## ۱۴۰۵/۰۹/۲۶ — ارسال فرم بالینی: پیام واضح + گیت اجباری (UC-SPC-10)
+
+- `POST clinical-forms/responses`: `InvalidOperation` → ۴۰۰ با `{ error }` (نه ۵۰۰ مبهم).
+- کلاینت قبل از ارسال نهایی فیلدهای اجباری را چک می‌کند؛ خطا قرمز، موفقیت سبز.
+- تست: `uc-spc-10.clinical-submit-validate`.
+
+## ۱۴۰۵/۰۹/۲۶ — نمایش مرحله‌ای / یکجا فرم بالینی (UC-SPC-27)
+
+- سوئیچ «مرحله‌ای | یکجا» در هدر تکمیل فرم بالینی (وقتی ≥۲ بخش).
+- مرحله‌ای: استپر شبیه پیش‌پذیرش + قبلی/بعدی؛ یکجا: همهٔ بخش‌ها.
+- ترجیح per پزشک در localStorage؛ پیش‌فرض چندبخشی = مرحله‌ای.
+- تست: `uc-spc-27.clinical-form-view-mode`.
+
+## ۱۴۰۵/۰۹/۲۶ — لغو انتخاب + حافظهٔ محلی فیلد بالینی (UC-SPC-26)
+
+- دکمه‌های select کوتاه / yn_unk / تیپ عددی: کلیک دوباره = بدون پاسخ (اشتباه لمسی).
+- فیلدهای text/textarea: پیشنهاد مقادیر پرتکرار همان پزشک از localStorage (چیپ + datalist)؛ کلید مفهوم aiTag/snomed/code.
+- تست: `uc-spc-26.clinical-field-ux`.
+
+## ۱۴۰۵/۰۹/۲۶ — نمایش تاریخ تولد شمسی + سن (بالینی / خلاصه)
+
+- نوار «اطلاعات خودکار» chart بالینی دیگر ISO میلادی خام نشان نمی‌دهد؛ `formatBirthIsoWithAge` (شمسی فارسی + سن).
+- همان هلپر در `FormResponseSummary` و پیش‌نمایش ایمپورت اعضا؛ تشخیص فیلد با `isBirthDateFieldMeta`.
+- تست: `uc-own-birth-display`.
+
+## ۱۴۰۵/۰۹/۲۵ — نسخه‌بندی فرم + JSON Studio (UC-ADM-45/46/47)
+
+- هر نسخهٔ فرم = ردیف `FormDefinition` جدا؛ پس از Publish قفل؛ ویرایش با Fork → Draft جدید.
+- `FormChannelPointer` (Active / Preview) per `(ClinicId, Kind, Code)`؛ runtime Owner/Specialist فقط Active.
+- Preview و ویرایشگر Monaco (`FormJsonStudio`) فقط Admin/Platform؛ package schemaVersion **3** (insert-only) برای PreAdmit و Clinical.
+- مصرف‌کننده‌ها (intake-complete، snapshot، PDF قرارداد، گزارش EMR، صف بالینی) به Active هم‌تراز شدند؛ clean-slate دادهٔ فرم قدیمی.
+- تست‌ها: UC-ADM-18/19/45؛ FE `uc-adm-46-form-json-studio`.
+
+## ۱۴۰۵/۰۹/۲۵ — چند پزشک seed برای تست affinity مردان/زنان
+
+- سه پزشک مرتبط با مسیر مردان: `سارا`/`بهرام` تستی (`cardio`) + `کامران` تستی (`gp`) — موبایل‌های `09120000002`…`004`.
+- یک پزشک غیرمرتبط مردان / تخصصی زنان: `نازنین` تستی (`gyn` · `09120000005`) برای UC-SPC-20 و آیتم‌های جنسیت‌دار.
+- ورود سریع FixedOtp hint تخصص را نشان می‌دهد؛ `EnsureSeedSpecialistAsync` SpecialtyCode را روی هر استارت هم‌تراز می‌کند.
+
+## ۱۴۰۵/۰۹/۲۵ — نام حساب‌های seed مثل کاربر واقعی (+ تستی)
+
+- نقش‌های تستی seed دیگر برچسب نقش در FirstName/LastName ندارند؛ الگوی ثابت: نام واقعی + نام‌خانوادگی `تستی` (مثلاً سارا تستی = پزشک، نیما تستی = ادمین کلینیک، رضا تستی = ناظر).
+- ورود سریع FixedOtp و پنل «مدیریت کاربران» با همان نام‌ها هم‌تراز شدند؛ نقش از `UserRoleAssignments` می‌آید.
+- ادمین کل (`ادمین کل` / `09133752696`) عمداً بدون پسوند تستی ماند (قفل هویت پلتفرم).
+
+## ۱۴۰۵/۰۹/۲۵ — موج ۹ Companion Ops (UC-CMP-02/07 · UC-OWN-17)
+
+- entity `CompanionLink` + `POST/GET/DELETE /api/companion-links`؛ اتصال با QR+کدملی.
+- UC-CMP-07: چک‌این روز با گارد manage (مالک / لینک manage / Admin|Platform)؛ follow رد می‌شود.
+- FE: hydrate لینک‌ها؛ `CompanionHome` ایستگاه روز با Guid؛ بدون SMS آزاد.
+- عمداً خارج: visibility CRUD سرور، CMP-08/09/11 محصولی، Paraclinic، Day closeout.
+
+## ۱۴۰۵/۰۹/۲۵ — موج ۸ Block 1 — V3 Ops نوشتنی (UC-RCP-03/05/07)
+
+- فقط Block 1: `POST /api/ops/checkin-new`، `…/reorder-stations`، `…/assign-doctor-room` روی `IDayOfVisitService` (بدون EF در Service).
+- Authorize نوشتنی: **Admin/Platform** (JWT Reception هنوز اضافه نشده)؛ UI پذیرش برای `reception` + `admin` + `platform`.
+- فلگ `V3_OPS_WRITABLE`؛ بنر اسکلت فقط وقتی writable خاموش است.
+- پذیرش فقط از عضو فعال قرارداد (نه walk-in)؛ itinerary از کد ایستگاه‌ها؛ QR از پرونده بیمار.
+- UC زنده: [`../processes/use-cases/06-reception.md`](../processes/use-cases/06-reception.md). عمداً خارج: CompanionLink کامل، Paraclinic upload، Day closeout، `REORDER_ROOM_QUEUE`، HIS/PACS زنده.
+
+## ۱۴۰۵/۰۹/۲۵ — موج ۷ پکیج ترتیبی (V2 finish → Companion Lite)
+
+- تکمیل پل V2: UI چک‌این OWN-15 / فراخوان SPC-24 از `day-visits`؛ SMS قالبی پین/auto؛ `auto-distribute-all` چندروزه.
+- پایدارسازی V1: کیوسک QR سوییچ unwired با پیام «وصل نشده»؛ بدون مسیر mock گمراه‌کننده.
+- Trust/Funnel: KPI تأخیر قیف ADM-43؛ رضایت کوتاه fraud OWN-16؛ خلاصه ریسک پزشک SPC-25 (بدون تشخیص).
+- HIS نتیجه خالی‌امن ماند؛ اسکلت PACS فقط‌خواندنی ADM-44 (`PacsStudies`) بدون ادعای فید زنده.
+- اسکلت V3: `V3_OPS_SKELETON` + `GET /api/ops/room-queue` فقط‌خواندنی؛ بنر «نه محصول کامل».
+- Companion Lite: `COMPANION_FEATURE_ENABLED` + نوتیف فراخوان درون‌برنامه‌ای CMP-01 (بدون SMS آزاد).
+
+## ۱۴۰۵/۰۹/۲۵ — موج ۶ سخت‌سازی HIS + اسکلت نتیجه + پل روزمراجعه
+
+- کانونیکال value-map در repo + ZWNJ؛ discrepancy تلفن با `IranMobile`؛ reality-map §۵/§۷ هم‌تراز کد.
+- UC-ADM-39: بدون `orders_performed` خالی‌امن می‌ماند؛ mapper آماده؛ بستهٔ درخواست ستون‌ها به‌روز.
+- UC-ADM-40/41: سقف روزانه + پین/auto-schedule روی API (نه mock).
+- UC-ADM-42 / OWN-15 / SPC-24: itinerary روز، چک‌این بدون reorder، فراخوان تک‌اتاق؛ `V2_DAY_BRIDGE_ENABLED`.
+- `ScheduledVisitDate` همچنان از HIS `ReceptionDate` نوشته نمی‌شود.
+
+## ۱۴۰۵/۰۹/۲۵ — موج ۵ بستن بستهٔ HIS v1 (UC-ADM-38/39 · UC-SPC-23)
+
+- کاتالوگ فقط‌خواندنی: `HisCatalogItem` + sync/list Admin/Platform؛ SQL SELECT روی ویوهای موجود؛ برچسب صادق درجه/گروه آزمایش.
+- لینک اختیاری `ClinicalVisit.ExternalHisReceptionId` (+ `HisInsuranceExternalId`) با attach/detach پزشک روی جلسهٔ باز.
+- اسکلت `HisReceptionResult` + seed/Configurable؛ SQL بدون `orders_performed` → خالی + Warning؛ نمایش در تب بیمارستان.
+- بدون صف V2، بدون نوشتن Tdp، بدون ادعای نتیجهٔ زنده.
+
+## ۱۴۰۵/۰۹/۲۵ — موج ۴ تاریخچه HisReception روی پرونده (UC-SPC-22 / UC-ADM-37)
+
+- `GET /api/patients/{id}/his-receptions` برای Specialist/Admin/Platform؛ کلید `PersonId` در سطح کلینیک.
+- تب «بیمارستان» در نگاه سریع پزشک؛ بلوک فقط‌خواندنی در مودال ویرایش عضو ادمین.
+- بدون sync از UI پزشک؛ بدون لینک ClinicalVisit / نتیجهٔ آزمایش.
+
+## ۱۴۰۵/۰۹/۲۵ — اصلاح ReceptionDate شمسی (UC-ADM-36)
+
+- پروب زنده Tdp: `ReceptionDate` = `nvarchar` شمسی `yyyy/MM/dd` (نه date/datetime).
+- `SqlHisInsuranceSource`: فیلتر `@From`/`@To` به‌صورت nvarchar جلالی؛ خواندن string + پارس با `ShamsiCalendarDate` (بدون قید تولد).
+- ذخیرهٔ `HisReception.ReceptionDate` همچنان `DateOnly` میلادی؛ API from/to بدون تغییر قرارداد.
+
+## ۱۴۰۵/۰۹/۲۵ — موج ۳ HisReception (UC-ADM-36)
+
+- entity `HisReception` با یکتایی `(ClinicId, HisInsuranceExternalId, ExternalReceptionId)`.
+- `FetchReceptionsByInsuranceAsync` جدا از dedupe staging؛ فیلتر تاریخ پیش‌فرض ۳۶۵روز؛ سقف ۵۰۰۰.
+- API sync/list + UI بخش جدا از Enrich؛ `SeedReceptions` برای smoke؛ بدون EMR و بدون `ScheduledVisitDate`.
+
+## ۱۴۰۵/۰۹/۲۵ — موج ۲ reconciliation چهارسطل + Enrich-only
+
+- `GET /api/contracts/{id}/his-reconciliation` + `LIST_HIS_RECONCILIATION`: سطل‌های Matched / HisOnly / RosterOnly / InvalidNid روی کدملی نرمال.
+- `APPLY_HIS_PATIENTS` فقط Enrich عضو موجود رستر؛ ساخت عضو از HIS ممنوع؛ `Source` اکسل/دستی حفظ می‌شود؛ `ScheduledVisitDate` از ReceptionDate نوشته نمی‌شود.
+- UI قرارداد: پنل چهار تب + CTA غنی‌سازی / افزودن دستی / ویرایش؛ toast Enrich.
+- UC-ADM-33/35 + reality-map + ماتریس Unit به‌روز؛ HisReception همچنان موج ۳.
+- remediation بازبینی: پاورقی اسناد کهنه؛ import اکسل → `Source=excel`؛ تست Na2 غیرفعال؛ پاکسازی `LIST_HIS_PATIENTS` مرده؛ smoke + ماتریس پیش‌انتشار.
+
+## ۱۴۰۵/۰۹/۲۵ — موج ۱ اتصال فقط‌خواندنی HIS به DB نفس
+
+- `SqlHisInsuranceSource` + facade: CS غیرخالی → SELECT ویو بیمه/پذیرش؛ خالی → seed. هیچ نوشتن روی Tdp.
+- staging: `ExternalId={Insurance}:{NationalId}`؛ آخرین پذیرش با max `ReceptionId`؛ `PersianTextNormalizer` روی کلید مپ؛ gender `0`/`1`.
+- بنر UI هشدار Apply (رستر اصلی=اکسل). Config: `ConnectionStrings__HisHospital` در env.example / deploy.
+- UC-ADM-32/33 و reality-map به‌روز؛ reconciliation کامل در بند موج ۲ همین روز بسته شد.
+
+## ۱۴۰۵/۰۹/۲۴ — تحلیل ویوهای HIS + قفل فایل‌اول / کدملی / HisReception
+
+- سند داخلی [`integration-his-view-reality-map.md`](integration-his-view-reality-map.md): ۹ ویوی واقعی `usp_nafas_*`، ماتریس ستون، معنی گمراه‌کننده (Specialties=درجه؛ service_groups≈آزمایش)، غایب‌ها.
+- **منبع حقیقت رستر = فایل (UC-ADM-04)**؛ تطبیق با بیمارستان با کدملی؛ پنل ۴سطل reconciliation؛ `ReceptionId` = HisReception (جدا از `ClinicalVisit` و صف V2).
+- `ScheduledVisitDate` اکسل ≠ `ReceptionDate` HIS؛ قواعد کانونیکال ارقام/حروف فارسی‌عربی برای مپینگ.
+- هم‌ترازی glossary / درخواست HIS / UC-ADM-03·04·33·35 (یادداشت بدهی جهت کد + تمایز API اعضا) / future / ایندکس؛ تست ADM-32…35 به‌عنوان بدهی علامت خورد.
+- منبع فعلی HIS در کد همچنان seed است (نه MSSQL زنده)؛ کد و اتصال live عوض نشد.
+- > **بازنویسی موج ۱/۲ (۱۴۰۵/۰۹/۲۵):** اتصال فقط‌خواندنی SQL + تست ADM-32…35 و reconciliation/Enrich بسته شد؛ این بند فقط وضعیت همان روز است.
+
+## ۱۴۰۵/۰۹/۲۳ — گزارش EMR پزشک‌پسند (UC-SPC-14)
+
+- `ReportViewer`: letterhead نفس + نوار هویت بیمار؛ جداول با هدر فارسی از binder؛ stub خارج از چاپ.
+- DTO جدول: `columns[{key,header}]` از تعریف قالب به رندر پاس می‌شود.
+- seed `emr-basic` / `emr-basic-v2`: ستون فقط سؤال/مقدار؛ عنوان‌های بخش بالینی.
+
+## ۱۴۰۵/۰۹/۲۱ — نام و نام‌خانوادگی همیشه جدا در فرم‌های هویت
+
+- تنظیمات حساب، پذیرش، و افزودن کادر: دو فیلد جدا به‌جای «نام و نام خانوادگی» تک‌فیلد.
+- `fullName` فقط نمایشی/سازگاری؛ ورودی کاربر و API بر `firstName`/`lastName`.
+
+## ۱۴۰۵/۰۹/۲۱ — پزشک بدون ویرایش هویت بیمار (UC-SPC-04)
+
+- دکمهٔ «ویرایش اطلاعات» و «سوابق تغییرات» پروفایل فقط برای Admin/Platform در `PatientWorkspace`.
+- هم‌تراز `PUT /api/patients/{id}/profile` (Roles=Admin,Platform)؛ پزشک فقط مشاهدهٔ پرونده/ویزیت.
+
+## ۱۴۰۵/۰۹/۲۱ — طراحی فرم بالینی فقط Admin/Platform (UC-ADM-27)
+
+- پزشک دیگر فرم بالینی طراحی/منتشر نمی‌کند؛ UC-SPC-07/08 بازنشسته.
+- `POST/PUT/publish` تعاریف بالینی فقط JWT Admin یا Platform؛ `OwnerScope=Clinic`.
+- UI پزشک: تب/builder طراحی حذف؛ فقط تکمیل ویزیت/پرونده.
+
+## ۱۴۰۵/۰۹/۲۱ — نگاه سریع EMR برای خلاصه پرونده پزشک (UC-SPC-04)
+
+- هدر فشرده (نام + سن/جنسیت؛ بدون کروم تکراری).
+- نوار نگاه سریع: حساسیت فشرده یا چیپ NKA؛ دارو/جراحی/خانوادگی سه‌ستونه.
+- اولویت بالینی بدون عنوان تکراری (`chrome=embedded`).
+- مدارک، پاراکلینیک، فرم‌های جلسه و گزارش EMR پشت تب ثانویه (نه گرید ۷/۵ خالی).
+
 ## ۱۴۰۵/۰۹/۲۱ — سوابق خانوادگی و جراحی/بستری از فرم روی پرونده پزشک (UC-SPC-05)
 
 - کارت «سوابق بیماری ارثی و خانوادگی» از پاسخ‌های `yes` با `conceptKind=family` / `family_hx` استخراج می‌شود.
@@ -16,8 +215,8 @@
 
 ## ۱۴۰۵/۰۹/۲۱ — مقیاس فونت UI در هدر + پروفایل (UC-PLT-18)
 
-- پاپ‌آپ هدر با اسلایدر ۹۰٪…۲۰۰٪؛ کنترل با `font-size` پیکسلی ثابت تا موقع درگ نپرد.
-- مقیاس فقط روی `main.app-main-scale`؛ هدر/سایدبار جابه‌جا نمی‌شود.
+- پاپ‌آپ هدر با اسلایدر ۹۰٪…۲۰۰٪؛ کنترل بیرون `main` تا موقع درگ نپرد.
+- مقیاس با `zoom` روی `main.app-main-scale` (چون UI عمدتاً `px` است، نه rem).
 - ذخیره در `User.UiPrefsJson` از `PUT /api/auth/me/ui-prefs`.
 
 ## ۱۴۰۵/۰۹/۲۱ — autofill متا فرم بالینی + میان‌بر عددی تبلت
@@ -76,6 +275,7 @@
 - UC-ADM-35: Apply جدا با گیت تکمیل (نام، کدملی، موبایل، جنسیت)؛ `Source=his`.
 - تطبیق کدملی + مغایرت JSON؛ SMS و پذیرش روی عضو ناقص مسدود.
 - Migration: `AddHisPatientStaging`.
+- > **بازنویسی موج ۲ (۱۴۰۵/۰۹/۲۵):** Apply = Enrich-only؛ `Source` اکسل/دستی حفظ می‌شود؛ ساخت عضو از HIS ممنوع.
 
 ## ۱۴۰۵/۰۹/۱۹ — تاریخ تولد اختیاری + مپینگ جنسیت HIS
 

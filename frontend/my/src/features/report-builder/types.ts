@@ -76,6 +76,11 @@ export interface ReportGraphEdge {
   label?: string | null;
 }
 
+export interface ReportRenderColumn {
+  key: string;
+  header: string;
+}
+
 export interface ReportRenderBlock {
   id: string;
   type: string;
@@ -88,6 +93,8 @@ export interface ReportRenderBlock {
   status?: string | null;
   note?: string | null;
   chartType?: string | null;
+  /** هدر فارسی ستون‌ها از binder — در نبود، از keys ردیف fallback */
+  columns?: ReportRenderColumn[] | null;
 }
 
 export interface ReportRenderModel {

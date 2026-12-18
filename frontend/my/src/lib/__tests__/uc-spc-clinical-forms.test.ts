@@ -11,9 +11,11 @@ import {
   filterFilledPeerAnswers,
   isClinicalFieldLocked,
   isClinicalIdentityPrefill,
+  isClinicalSilentAutoMeta,
   mergePrefillAnswers,
   resolveClinicalAutoFill,
   sortClinicalFormQueue,
+  stripSpuriousGuidFromPersonnelAnswers,
 } from "@/lib/clinical-form-engine";
 import type { FormItemDefinition } from "@/types/clinic";
 
@@ -70,6 +72,17 @@ describe("UC-SPC-11", () => {
     const merged = mergePrefillAnswers(own, prefill);
     const row = merged.find((a) => a.itemCode === "ECG_findings_pick");
     expect(row?.valueRaw).toBe("");
+  });
+
+  it("شماره پرسنلی GUID شناسه پرونده را نگه نمی‌دارد و autofill نمی‌شود", () => {
+    const guid = "a1b2c3d4-e5f6-7890-abcd-ef1234567890";
+    const personnel = item({ code: "VH_personnel", labelFa: "شماره پرسنلی" });
+    const stripped = stripSpuriousGuidFromPersonnelAnswers(
+      [{ itemCode: "VH_personnel", valueCode: null, valueRaw: guid, notes: "" }],
+      [personnel]
+    );
+    expect(stripped[0]?.valueRaw).toBe("");
+    expect(resolveClinicalAutoFill(personnel, patientBase, session)).toBeNull();
   });
 });
 
@@ -165,6 +178,16 @@ describe("UC-SPC-21 session autofill", () => {
     expect(
       resolveClinicalAutoFill(item({ code: "id", labelFa: "شناسه پرونده" }), patientBase, session)
     ).toEqual({ valueRaw: "guid-p", locked: true, sourceLabel: "از پرونده" });
+  });
+
+  it("شناسه پرونده و سن جدا در نوار UI ساکت‌اند (سن کنار تولد هست)", () => {
+    expect(isClinicalSilentAutoMeta(item({ code: "VH_recordId", labelFa: "شناسه پرونده" }))).toBe(
+      true
+    );
+    expect(
+      isClinicalSilentAutoMeta(item({ code: "VH_age", labelFa: "سن", prefillFromPatient: "age" }))
+    ).toBe(true);
+    expect(isClinicalSilentAutoMeta(item({ code: "date", labelFa: "تاریخ انجام" }))).toBe(false);
   });
 
   it("میان‌بر فشار و ضربان برای تبلت", () => {

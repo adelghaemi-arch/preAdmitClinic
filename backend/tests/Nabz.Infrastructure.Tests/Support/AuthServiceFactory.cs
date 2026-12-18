@@ -43,6 +43,8 @@ public sealed class AuthServiceFactory
             new FakeEvidenceRepository(Store),
             clinics,
             new FakePathwayCatalogRepository(Store),
+            new StaffNoticeService(new FakeStaffNoticeRepository(Store), UnitOfWork),
+            new NoOpChartReadModelQueue(),
             UnitOfWork);
 
         return new AuthService(

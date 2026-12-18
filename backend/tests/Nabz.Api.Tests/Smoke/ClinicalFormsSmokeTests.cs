@@ -1,6 +1,6 @@
 /*
  File: backend/tests/Nabz.Api.Tests/Smoke/ClinicalFormsSmokeTests.cs
- Description: SMK — تعریف/visit/draft بالینی پزشک؛ Specialist روی api/forms همچنان 403
+ Description: SMK — Admin طراحی/انتشار بالینی؛ Specialist فقط draft؛ Specialist روی api/forms همچنان 403
  Parent Dependencies: NabzApiFactory
  */
 
@@ -23,12 +23,12 @@ public sealed class ClinicalFormsSmokeTests : IClassFixture<NabzApiFactory>
     }
 
     [Fact]
-    [Trait("UC", "UC-SPC-07")]
-    [Trait("SMK", "SMK-API-SPC-07")]
-    public async Task Specialist_CreatePublishAndDraftClinical_ReturnsOk()
+    [Trait("UC", "UC-ADM-27")]
+    [Trait("SMK", "SMK-API-ADM-27")]
+    public async Task Admin_CreatePublish_ThenSpecialist_DraftClinical_ReturnsOk()
     {
-        var token = await LoginAsync("09120000002");
-        _client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", token);
+        var adminToken = await LoginAsync("09120000001");
+        _client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", adminToken);
 
         var clinic = await _client.GetFromJsonAsync<JsonElement>("/api/clinics/current", JsonOpts);
         var clinicId = clinic.GetProperty("id").GetGuid();
@@ -72,6 +72,9 @@ public sealed class ClinicalFormsSmokeTests : IClassFixture<NabzApiFactory>
         var publish = await _client.PostAsync($"/api/clinical-forms/definitions/{formId}/publish", null);
         Assert.Equal(HttpStatusCode.OK, publish.StatusCode);
 
+        var specialistToken = await LoginAsync("09120000002");
+        _client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", specialistToken);
+
         var search = await _client.GetAsync($"/api/patients/search?clinicId={clinicId}&take=5");
         search.EnsureSuccessStatusCode();
         var patients = await search.Content.ReadFromJsonAsync<JsonElement>(JsonOpts);
@@ -95,6 +98,29 @@ public sealed class ClinicalFormsSmokeTests : IClassFixture<NabzApiFactory>
             }
         });
         Assert.Equal(HttpStatusCode.OK, draft.StatusCode);
+    }
+
+    [Fact]
+    [Trait("UC", "UC-SPC-07")]
+    [Trait("SMK", "SMK-API-SPC-07")]
+    public async Task Specialist_CreateDefinition_ReturnsForbidden()
+    {
+        var token = await LoginAsync("09120000002");
+        _client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", token);
+
+        var clinic = await _client.GetFromJsonAsync<JsonElement>("/api/clinics/current", JsonOpts);
+        var clinicId = clinic.GetProperty("id").GetGuid();
+
+        var create = await _client.PostAsJsonAsync($"/api/clinical-forms/definitions?clinicId={clinicId}", new
+        {
+            formId = (Guid?)null,
+            code = $"spc_forbid_{Guid.NewGuid():N}"[..16],
+            title = "نباید ساخته شود",
+            warningText = (string?)null,
+            targetAudienceJson = "{}",
+            sortOrder = 1
+        });
+        Assert.Equal(HttpStatusCode.Forbidden, create.StatusCode);
     }
 
     [Fact]

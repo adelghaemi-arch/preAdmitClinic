@@ -21,12 +21,13 @@ public sealed class UcSpc15_17_ClinicalUnifyTests
         var (patient, _) = h.SeedPatient(clinicId);
         var specialistId = Guid.NewGuid();
         var clinical = h.CreateClinicalFormService();
+        var adminId = Guid.NewGuid();
         var created = await clinical.UpsertDefinitionAsync(
-            clinicId, specialistId, false, null, "close_f1", "فرم", null, "{}", null);
-        await clinical.UpsertStructureAsync(created.Id, specialistId, false,
+            clinicId, adminId, true, null, "close_f1", "فرم", null, "{}", null);
+        await clinical.UpsertStructureAsync(created.Id, adminId, true,
             [new FormSectionUpsert(null, "S1", "ب", 1, null)],
             [new FormItemUpsert(null, "S1", "Q1", "س", "text", false, 1, null, null, null, "{}")]);
-        await clinical.PublishAsync(created.Id, specialistId, false);
+        await clinical.PublishAsync(created.Id, adminId, true);
 
         var visit = await clinical.EnsureOpenVisitAsync(clinicId, patient.Id, specialistId);
         var closed = await clinical.CloseVisitAsync(visit.Id, specialistId);
@@ -78,21 +79,85 @@ public sealed class UcSpc15_17_ClinicalUnifyTests
         var (patient, _) = h.SeedPatient(clinicId);
         var specialistId = Guid.NewGuid();
         var clinical = h.CreateClinicalFormService();
+        var adminId = Guid.NewGuid();
         var created = await clinical.UpsertDefinitionAsync(
-            clinicId, specialistId, false, null, "chart_f1", "فرم chart", null, "{}", null);
-        await clinical.UpsertStructureAsync(created.Id, specialistId, false,
-            [new FormSectionUpsert(null, "S1", "ب", 1, null)],
-            [new FormItemUpsert(null, "S1", "Q1", "س", "text", false, 1, null, null, null, "{}")]);
-        await clinical.PublishAsync(created.Id, specialistId, false);
+            clinicId, adminId, true, null, "chart_f1", "فرم chart", null, "{}", null);
+        await clinical.UpsertStructureAsync(created.Id, adminId, true,
+            [
+                new FormSectionUpsert(null, "VH_DEMO", "مشخصات مراجعه", 1, null),
+                new FormSectionUpsert(null, "VH_HX", "سوابق پزشکی", 2, null),
+            ],
+            [
+                new FormItemUpsert(null, "VH_DEMO", "VH_fullName", "نام و نام خانوادگی", "text", false, 1, null, null, null,
+                    """{"conceptKind":"demographics","aiTags":["fullName"]}"""),
+                new FormItemUpsert(null, "VH_HX", "Q1", "سابقه دیابت", "yn_unk", false, 1, null, null, null,
+                    """{"redFlagOnYes":true}"""),
+                new FormItemUpsert(null, "VH_HX", "Q2", "سابقه آسم", "yn_unk", false, 2, null, null, null, "{}"),
+            ]);
+        await clinical.PublishAsync(created.Id, adminId, true);
         var visit = await clinical.EnsureOpenVisitAsync(clinicId, patient.Id, specialistId);
         await clinical.SaveResponseAsync(
             patient.Id, created.Id, visit.Id, specialistId, FormResponseStatus.Draft,
-            [new FormAnswerInput("Q1", null, "یافته", null, false)]);
+            [
+                new FormAnswerInput("VH_fullName", null, "علی تست", null, false),
+                new FormAnswerInput("Q1", "yes", "yes", "تحت درمان", false),
+            ]);
 
-        var chart = await h.CreatePatientService().GetChartAsync(patient.Id);
+        var svc = h.CreatePatientService();
+        var chart = await svc.GetChartAsync(patient.Id);
         Assert.NotNull(chart);
         Assert.Equal(visit.Id, chart!.OpenClinicalVisitId);
-        Assert.NotNull(chart.ClinicalSummaries);
-        Assert.Contains(chart.ClinicalSummaries!, s => s.FormId == created.Id && s.FilledCount >= 1);
+        // خلاصه بالینی از endpoint جدا (lazy) می‌آید
+        var summaries = await svc.GetClinicalChartSummariesAsync(patient.Id);
+        var row = Assert.Single(summaries, s => s.FormId == created.Id);
+        // دموگرافیک در مخرج نیست؛ فقط ۲ آیتم تخصصی
+        Assert.Equal(1, row.FilledCount);
+        Assert.Equal(2, row.ItemCount);
+        Assert.DoesNotContain(row.FilledSections.SelectMany(s => s.Answers), a => a.ItemCode == "VH_fullName");
+        var q1 = Assert.Single(row.FilledSections.SelectMany(s => s.Answers), a => a.ItemCode == "Q1");
+        Assert.True(q1.IsRedFlag);
+        Assert.True(q1.IsSpecial);
+        Assert.True(q1.HasNotes);
+    }
+
+    [Fact]
+    [Trait("UC", "UC-SPC-15")]
+    public async Task UC_SPC_15_SelectAffirmativeHistory_IsSpecial_NotNegative()
+    {
+        var h = new ServiceHarness();
+        var clinicId = h.SeedClinic();
+        var (patient, _) = h.SeedPatient(clinicId);
+        var specialistId = Guid.NewGuid();
+        var clinical = h.CreateClinicalFormService();
+        var adminId = Guid.NewGuid();
+        var created = await clinical.UpsertDefinitionAsync(
+            clinicId, adminId, true, null, "chart_hx_sel", "سوابق", null, "{}", null);
+        await clinical.UpsertStructureAsync(created.Id, adminId, true,
+            [new FormSectionUpsert(null, "VH_HX", "سوابق پزشکی و جراحی", 1, null)],
+            [
+                new FormItemUpsert(null, "VH_HX", "VH_hx_flag", "سابقه بیماری", "select", false, 1, null,
+                    null, null, "{}"),
+                new FormItemUpsert(null, "VH_HX", "VH_adm_flag", "سابقه بستری", "select", false, 2, null,
+                    null, null, "{}"),
+                new FormItemUpsert(null, "VH_HX", "VH_med_flag", "داروهای فعلی", "select", false, 3, null,
+                    null, null, "{}"),
+            ]);
+        await clinical.PublishAsync(created.Id, adminId, true);
+        var visit = await clinical.EnsureOpenVisitAsync(clinicId, patient.Id, specialistId);
+        await clinical.SaveResponseAsync(
+            patient.Id, created.Id, visit.Id, specialistId, FormResponseStatus.Draft,
+            [
+                new FormAnswerInput("VH_hx_flag", null, "سابقه دارد", null, false),
+                new FormAnswerInput("VH_adm_flag", null, "سابقه ندارد", null, false),
+                new FormAnswerInput("VH_med_flag", null, "مصرف ندارد", null, false),
+            ]);
+
+        var summaries = await h.CreatePatientService().GetClinicalChartSummariesAsync(patient.Id);
+        var row = Assert.Single(summaries, s => s.FormId == created.Id);
+        var answers = row.FilledSections.SelectMany(s => s.Answers).ToList();
+        Assert.Equal(3, answers.Count);
+        Assert.True(Assert.Single(answers, a => a.ItemCode == "VH_hx_flag").IsSpecial);
+        Assert.False(Assert.Single(answers, a => a.ItemCode == "VH_adm_flag").IsSpecial);
+        Assert.False(Assert.Single(answers, a => a.ItemCode == "VH_med_flag").IsSpecial);
     }
 }

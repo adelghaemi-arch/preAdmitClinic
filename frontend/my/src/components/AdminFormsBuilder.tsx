@@ -17,11 +17,20 @@ import {
   Trash2,
   Upload,
 } from "lucide-react";
+import { FormJsonStudio } from "@/components/FormJsonStudio";
 import {
+  applyFormStructureFromJson,
   downloadFormPackageExcel,
   downloadFormPackageJson,
+  forkForm,
+  isApiGuid,
+  publishForm,
+  reorderFormItems,
+  setFormChannel,
   uploadFormPackageExcel,
   uploadFormPackageJson,
+  upsertForm,
+  upsertFormStructure,
 } from "@/lib/api/forms";
 import type {
   ClinicSnapshot,
@@ -127,6 +136,7 @@ export function AdminFormsBuilder({ snapshot, onAction, busy }: AdminFormsBuilde
   const [draft, setDraft] = useState<FormDefinition | null>(null);
   const [sectionId, setSectionId] = useState("");
   const [notice, setNotice] = useState("");
+  const [builderMode, setBuilderMode] = useState<"visual" | "json">("visual");
   const clinicId = snapshot.platform.clinics.find((c) => c.isCurrentTenant)?.id ?? snapshot.platform.clinics[0]?.id ?? "";
   const jsonInputRef = React.useRef<HTMLInputElement | null>(null);
   const excelInputRef = React.useRef<HTMLInputElement | null>(null);
@@ -164,21 +174,52 @@ export function AdminFormsBuilder({ snapshot, onAction, busy }: AdminFormsBuilde
     [draft]
   );
 
+  const targetAudienceJsonOf = (form: FormDefinition) =>
+    JSON.stringify({
+      gender: form.targetAudience.gender,
+      ageMin: form.targetAudience.ageMin,
+      ageMax: form.targetAudience.ageMax,
+      maritalStatuses: form.targetAudience.maritalStatuses ?? [],
+    });
+
+  const persistDraftToApi = async (form: FormDefinition): Promise<string> => {
+    if (!clinicId) throw new Error("کلینیک جاری یافت نشد.");
+    const summary = await upsertForm(clinicId, {
+      formId: isApiGuid(form.id) ? form.id : null,
+      code: form.code.trim(),
+      title: form.title.trim(),
+      warningText: form.warningText || null,
+      targetAudienceJson: targetAudienceJsonOf(form),
+    });
+    await upsertFormStructure(summary.id, { ...form, id: summary.id });
+    return summary.id;
+  };
+
   const saveDraft = async () => {
     if (!draft) return;
-    if (draft.status === "published" && codingIssues.length) {
+    if (draft.status !== "draft") {
+      setNotice("نسخهٔ منتشر/آرشیو قفل است؛ برای ویرایش ابتدا Fork بزنید.");
+      return;
+    }
+    if (codingIssues.length) {
       setNotice(
         `ذخیره ممکن نیست: ${toFaDigits(codingIssues.length)} آیتم بدون کدینگ کامل (UMLS + SNOMED/LOINC/ICD-10).`
       );
       return;
     }
-    await onAction({ action: "UPSERT_FORM", form: draft });
-    setNotice("فرم ذخیره شد.");
-    setSelectedId(draft.id);
+    try {
+      const id = await persistDraftToApi(draft);
+      setDraft({ ...draft, id });
+      setSelectedId(id);
+      await onAction({ action: "REFRESH_WORKSPACE", silent: true });
+      setNotice("فرم ذخیره شد.");
+    } catch (e) {
+      setNotice(e instanceof Error ? e.message : "ذخیره فرم ناموفق بود.");
+    }
   };
 
   const publish = async (bump: boolean) => {
-    if (!draft) return;
+    if (!draft || !clinicId) return;
     const issues = validateFormDefinitionCoding(draft);
     if (issues.length) {
       setNotice(
@@ -186,42 +227,77 @@ export function AdminFormsBuilder({ snapshot, onAction, busy }: AdminFormsBuilde
       );
       return;
     }
-    await onAction({
-      action: "UPSERT_FORM",
-      form: { ...draft, status: draft.status === "published" && bump ? "draft" : draft.status },
-    });
-    await onAction({ action: "PUBLISH_FORM", formId: draft.id, bumpVersion: bump });
-    setNotice(bump ? "نسخه جدید منتشر شد." : "فرم منتشر شد.");
+    try {
+      if (draft.status === "published" && bump) {
+        if (!isApiGuid(draft.id)) throw new Error("شناسه فرم برای Fork نامعتبر است.");
+        const forked = await forkForm(draft.id);
+        await publishForm(forked.id, true);
+        setSelectedId(forked.id);
+        setNotice("نسخه جدید منتشر شد.");
+      } else if (draft.status === "draft") {
+        const id = await persistDraftToApi(draft);
+        await publishForm(id, true);
+        setSelectedId(id);
+        setNotice("فرم منتشر شد.");
+      } else {
+        await setFormChannel(clinicId, draft.code, { activeFormId: draft.id, previewFormId: null });
+        setNotice("نسخهٔ منتشر فعال شد.");
+      }
+      await onAction({ action: "REFRESH_WORKSPACE", silent: true });
+    } catch (e) {
+      setNotice(e instanceof Error ? e.message : "انتشار فرم ناموفق بود.");
+    }
   };
 
   const createForm = async () => {
-    const id = `form_${randomUUID()}`;
-    const secId = `sec_${randomUUID()}`;
-    const form: FormDefinition = {
-      id,
-      code: `custom_form_${Date.now()}`,
-      title: "فرم جدید پیش‌پذیرش",
-      version: 1,
-      status: "draft",
-      sortOrder: forms.length + 1,
-      warningText: "این پرسشنامه برای غربالگری و پشتیبانی تصمیم پزشک است و جایگزین معاینه نیست.",
-      targetAudience: { gender: "همه", ageMin: null, ageMax: null, maritalStatuses: [] },
-      sections: [
-        {
-          id: secId,
-          formId: id,
-          code: "SEC_1",
-          title: "بخش ۱",
-          sortOrder: 1,
-          timeWindowHint: "",
-          guideText: "",
-        },
-      ],
-      items: [emptyItem(secId, 1)],
-    };
-    await onAction({ action: "UPSERT_FORM", form });
-    setSelectedId(id);
-    setNotice("فرم جدید ساخته شد.");
+    if (!clinicId) {
+      setNotice("کلینیک جاری یافت نشد.");
+      return;
+    }
+    try {
+      const summary = await upsertForm(clinicId, {
+        code: `custom_form_${Date.now()}`,
+        title: "فرم جدید پیش‌پذیرش",
+        warningText:
+          "این پرسشنامه برای غربالگری و پشتیبانی تصمیم پزشک است و جایگزین معاینه نیست.",
+        targetAudienceJson: JSON.stringify({
+          gender: "همه",
+          ageMin: null,
+          ageMax: null,
+          maritalStatuses: [],
+        }),
+      });
+      const secId = randomUUID();
+      const seed: FormDefinition = {
+        id: summary.id,
+        code: summary.code,
+        title: summary.title,
+        version: summary.version,
+        status: "draft",
+        sortOrder: forms.length + 1,
+        warningText:
+          "این پرسشنامه برای غربالگری و پشتیبانی تصمیم پزشک است و جایگزین معاینه نیست.",
+        targetAudience: { gender: "همه", ageMin: null, ageMax: null, maritalStatuses: [] },
+        sections: [
+          {
+            id: secId,
+            formId: summary.id,
+            code: "SEC_1",
+            title: "بخش ۱",
+            sortOrder: 1,
+            timeWindowHint: "",
+            guideText: "",
+          },
+        ],
+        items: [emptyItem(secId, 1)],
+      };
+      await upsertFormStructure(summary.id, seed);
+      await onAction({ action: "REFRESH_WORKSPACE", silent: true });
+      setSelectedId(summary.id);
+      setNotice("فرم جدید ساخته شد.");
+    } catch (e) {
+      setNotice(e instanceof Error ? e.message : "ساخت فرم ناموفق بود.");
+    }
   };
 
   const moveItem = async (itemId: string, dir: -1 | 1) => {
@@ -238,12 +314,15 @@ export function AdminFormsBuilder({ snapshot, onAction, busy }: AdminFormsBuilde
       return order >= 0 ? { ...item, sortOrder: order + 1 } : item;
     });
     setDraft({ ...draft, items: nextItems });
-    await onAction({
-      action: "REORDER_FORM_ITEMS",
-      formId: draft.id,
-      sectionId,
-      orderedItemIds: ids,
-    });
+    if (draft.status !== "draft" || !isApiGuid(draft.id)) return;
+  try {
+      await reorderFormItems(
+        draft.id,
+        ids.map((id, order) => ({ itemId: id, sortOrder: order + 1 }))
+      );
+    } catch {
+      /* پیش‌نمایش محلی کافی است؛ پس از ذخیره همگام می‌شود */
+    }
   };
 
   if (!draft) {
@@ -435,6 +514,45 @@ export function AdminFormsBuilder({ snapshot, onAction, busy }: AdminFormsBuilde
         ))}
       </div>
 
+      <div className="flex flex-wrap gap-2">
+        <button
+          type="button"
+          onClick={() => setBuilderMode("visual")}
+          className={`rounded-full border px-3 py-1.5 text-[10px] ${
+            builderMode === "visual" ? "border-teal-600 bg-teal-50 text-teal-900" : "border-slate-200 bg-white"
+          }`}
+        >
+          سازندهٔ بصری
+        </button>
+        <button
+          type="button"
+          onClick={() => setBuilderMode("json")}
+          className={`rounded-full border px-3 py-1.5 text-[10px] ${
+            builderMode === "json" ? "border-teal-600 bg-teal-50 text-teal-900" : "border-slate-200 bg-white"
+          }`}
+        >
+          استودیو JSON
+        </button>
+      </div>
+
+      {builderMode === "json" && draft ? (
+        <FormJsonStudio
+          form={draft}
+          disabled={busy}
+          onApply={async (document) => {
+            if (!isApiGuid(draft.id)) {
+              const id = await persistDraftToApi(draft);
+              await applyFormStructureFromJson(id, document);
+            } else {
+              await applyFormStructureFromJson(draft.id, document);
+            }
+            await onAction({ action: "REFRESH_WORKSPACE", silent: true });
+          }}
+        />
+      ) : null}
+
+      {builderMode === "visual" ? (
+      <>
       <div className="grid gap-3 rounded-2xl border border-slate-200 bg-white p-4 md:grid-cols-2">
         <label className="text-[11px] text-slate-600">
           عنوان
@@ -975,6 +1093,8 @@ export function AdminFormsBuilder({ snapshot, onAction, busy }: AdminFormsBuilde
           </button>
         </div>
       )}
+      </>
+      ) : null}
 
       <div className="flex flex-wrap gap-2">
         <button

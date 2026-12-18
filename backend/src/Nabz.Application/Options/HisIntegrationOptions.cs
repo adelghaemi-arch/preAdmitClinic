@@ -1,6 +1,6 @@
 /*
  File: backend/src/Nabz.Application/Options/HisIntegrationOptions.cs
- Description: تنظیمات موقت seed برای کاتالوگ بیمه/بیمار HIS تا اتصال View/SP
+ Description: اتصال فقط‌خواندنی HIS + seed اختیاری وقتی ConnectionString خالی است
  Parent Dependencies: —
  */
 
@@ -10,8 +10,58 @@ public sealed class HisIntegrationOptions
 {
     public const string SectionName = "HisIntegration";
 
+    /// <summary>
+    /// اگر خالی باشد از ConnectionStrings:HisHospital خوانده می‌شود.
+    /// غیرخالی → SqlHisInsuranceSource؛ خالی → seed.
+    /// </summary>
+    public string? ConnectionString { get; set; }
+
+    public int CommandTimeoutSeconds { get; set; } = 120;
+
+    /// <summary>سقف ردیف در یک sync مراجعات (UC-ADM-36)؛ پیش‌فرض ۵۰۰۰.</summary>
+    public int MaxReceptionsPerSync { get; set; } = 5000;
+
     public List<HisInsuranceSeedRow> SeedInsurances { get; set; } = [];
     public List<HisPatientSeedRow> SeedPatients { get; set; } = [];
+    public List<HisReceptionSeedRow> SeedReceptions { get; set; } = [];
+    public List<HisCatalogSeedRow> SeedCatalog { get; set; } = [];
+    public List<HisReceptionResultSeedRow> SeedReceptionResults { get; set; } = [];
+}
+
+public sealed class HisCatalogSeedRow
+{
+    public string? Kind { get; set; }
+    public string? ExternalId { get; set; }
+    public string? Code { get; set; }
+    public string? Title { get; set; }
+    public bool IsActive { get; set; } = true;
+    public string? ParentExternalId { get; set; }
+    public string? SecondaryExternalId { get; set; }
+}
+
+public sealed class HisReceptionResultSeedRow
+{
+    public string? ExternalReceptionId { get; set; }
+    public string? ExternalLineId { get; set; }
+    public string? ServiceExternalId { get; set; }
+    public string? Title { get; set; }
+    public string? DomainRaw { get; set; }
+    public string? StatusRaw { get; set; }
+    public string? ValueRaw { get; set; }
+}
+
+public sealed class HisReceptionSeedRow
+{
+    public string? InsuranceExternalId { get; set; }
+    /// <summary>ReceptionId بیمارستان</summary>
+    public string? ReceptionId { get; set; }
+    public string? NationalId { get; set; }
+    public string? FirstName { get; set; }
+    public string? LastName { get; set; }
+    public string? Phone { get; set; }
+    public string? Gender { get; set; }
+    public DateOnly? ReceptionDate { get; set; }
+    public bool IsCancel { get; set; }
 }
 
 public sealed class HisInsuranceSeedRow

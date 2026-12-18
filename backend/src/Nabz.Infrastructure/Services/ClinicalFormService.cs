@@ -1,10 +1,11 @@
 /*
  File: backend/src/Nabz.Infrastructure/Services/ClinicalFormService.cs
- Description: فرم بالینی — visit، صف تخصص‌نرم، override مخاطب، hydrate، import seed
- Parent Dependencies: IClinicalFormRepository, IUserRepository, FormAudienceEvaluator, FormConceptCoding
+ Description: فرم بالینی — کانال Active/Preview، نسخه‌بندی؛ طراحی Admin؛ visit/صف/hydrate پزشک
+ Parent Dependencies: IClinicalFormRepository, IFormChannelPointerRepository, FormAudienceEvaluator
  */
 
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using Nabz.Application.Abstractions;
 using Nabz.Application.Interfaces;
 using Nabz.Application.Interfaces.Repositories;
@@ -17,31 +18,36 @@ namespace Nabz.Infrastructure.Services;
 public sealed class ClinicalFormService(
     IClinicalFormRepository clinical,
     IFormRepository preAdmitForms,
+    IFormChannelPointerRepository channels,
     IPatientRepository patients,
     IUserRepository users,
+    IChartReadModelQueue chartReadModelQueue,
     IUnitOfWork uow) : IClinicalFormService
 {
+    public const int PackageSchemaVersion = 3;
     public async Task<ClinicalFormSummaryDto> UpsertDefinitionAsync(
         Guid clinicId, Guid actingUserId, bool asClinicAdmin,
         Guid? formId, string code, string title, string? warningText, string targetAudienceJson,
         int? sortOrder, string? specialtyTagsJson = null, CancellationToken ct = default)
     {
+        // UC-ADM-27 — طراحی فقط ادمین کلینیک / پلتفرم؛ پزشک دیگر OwnerScope=Specialist نمی‌سازد
+        RequireClinicAdminMutate(asClinicAdmin);
+
         var normalizedCode = code.Trim();
-        // فرم کلینیک بالینی نباید کد پرسشنامهٔ پیش‌پذیرش را بدزدد (پیام واضح قبل از خطای ایندکس)
-        if (asClinicAdmin || formId is null)
-        {
-            var collision = await preAdmitForms.GetByClinicAndCodeAsync(clinicId, normalizedCode, includeStructure: false, ct);
-            if (collision is not null && (formId is null || collision.Id != formId))
-                throw new InvalidOperationException(
-                    $"کد «{normalizedCode}» برای فرم پیش‌پذیرش رزرو است؛ برای فرم بالینی کد دیگری بگذارید.");
-        }
+        // هر نسخهٔ پیش‌پذیرش همان کد = رزرو دامنهٔ intake — بالینی نمی‌تواند کد را share کند
+        var preAdmitReserved = await preAdmitForms.ListVersionsByCodeAsync(
+            clinicId, FormKind.PreAdmit, normalizedCode, includeStructure: false, ct);
+        if (preAdmitReserved.Count > 0)
+            throw new InvalidOperationException(
+                $"کد «{normalizedCode}» برای فرم پیش‌پذیرش رزرو است؛ برای فرم بالینی کد دیگری بگذارید.");
 
         FormDefinition form;
         if (formId is Guid id)
         {
             form = await clinical.GetDefinitionAsync(id, includeStructure: false, ct)
                 ?? throw new InvalidOperationException("فرم بالینی یافت نشد.");
-            EnsureCanMutate(form, actingUserId, asClinicAdmin);
+            EnsureCanMutate(form, actingUserId, asClinicAdmin: true);
+            EnsureDraftMutable(form);
             form.Title = title;
             form.WarningText = warningText;
             form.TargetAudienceJson = targetAudienceJson ?? "{}";
@@ -52,34 +58,39 @@ public sealed class ClinicalFormService(
         }
         else
         {
+            var maxVer = await clinical.GetMaxVersionAsync(clinicId, normalizedCode, ct);
             form = new FormDefinition
             {
                 ClinicId = clinicId,
                 Code = normalizedCode,
                 Title = title,
+                Version = maxVer + 1,
                 WarningText = warningText,
                 TargetAudienceJson = targetAudienceJson ?? "{}",
                 Status = FormPublishStatus.Draft,
                 Kind = FormKind.Clinical,
-                OwnerScope = asClinicAdmin ? FormOwnerScope.Clinic : FormOwnerScope.Specialist,
-                OwnerUserId = asClinicAdmin ? null : actingUserId,
+                OwnerScope = FormOwnerScope.Clinic,
+                OwnerUserId = null,
                 SortOrder = sortOrder ?? 100,
                 SpecialtyTagsJson = NormalizeSpecialtyTagsJson(specialtyTagsJson)
             };
             await clinical.AddDefinitionAsync(form, ct);
+            await EnsurePointerAsync(clinicId, normalizedCode, previewId: form.Id, activeId: null, ct);
         }
 
         await uow.SaveChangesAsync(ct);
-        return MapSummary(form);
+        return await MapSummaryAsync(form, ct);
     }
 
     public async Task UpsertStructureAsync(
         Guid formId, Guid actingUserId, bool asClinicAdmin,
         IReadOnlyList<FormSectionUpsert> sections, IReadOnlyList<FormItemUpsert> items, CancellationToken ct = default)
     {
+        RequireClinicAdminMutate(asClinicAdmin);
         var form = await clinical.GetDefinitionAsync(formId, includeStructure: true, ct)
             ?? throw new InvalidOperationException("فرم بالینی یافت نشد.");
-        EnsureCanMutate(form, actingUserId, asClinicAdmin);
+        EnsureCanMutate(form, actingUserId, asClinicAdmin: true);
+        EnsureDraftMutable(form);
 
         var sectionByCode = form.Sections.ToDictionary(s => s.Code, StringComparer.OrdinalIgnoreCase);
         foreach (var s in sections.OrderBy(x => x.SortOrder))
@@ -159,16 +170,130 @@ public sealed class ClinicalFormService(
 
         form.UpdatedAt = DateTime.UtcNow;
         await uow.SaveChangesAsync(ct);
+        await EnqueueClinicalSummariesForFormSafeAsync(form.Id, ct);
     }
 
-    public async Task PublishAsync(Guid formId, Guid actingUserId, bool asClinicAdmin, CancellationToken ct = default)
+    public async Task PublishAsync(
+        Guid formId, Guid actingUserId, bool asClinicAdmin, bool setActive = true, CancellationToken ct = default)
     {
+        RequireClinicAdminMutate(asClinicAdmin);
         var form = await clinical.GetDefinitionAsync(formId, includeStructure: false, ct)
             ?? throw new InvalidOperationException("فرم بالینی یافت نشد.");
-        EnsureCanMutate(form, actingUserId, asClinicAdmin);
+        EnsureCanMutate(form, actingUserId, asClinicAdmin: true);
+        if (form.Status != FormPublishStatus.Draft)
+            throw new InvalidOperationException("فقط نسخهٔ Draft قابل انتشار است.");
         form.Status = FormPublishStatus.Published;
         form.UpdatedAt = DateTime.UtcNow;
+
+        if (setActive)
+            await PromoteActiveAsync(form, ct);
+        else
+            await EnsurePointerAsync(form.ClinicId, form.Code, previewId: form.Id, activeId: null, ct);
+
         await uow.SaveChangesAsync(ct);
+        await EnqueueClinicalSummariesForFormSafeAsync(form.Id, ct);
+    }
+
+    public async Task<ClinicalFormSummaryDto> ForkFormAsync(
+        Guid formId, Guid actingUserId, bool asClinicAdmin, CancellationToken ct = default)
+    {
+        RequireClinicAdminMutate(asClinicAdmin);
+        var source = await clinical.GetDefinitionAsync(formId, includeStructure: true, ct)
+            ?? throw new InvalidOperationException("فرم بالینی یافت نشد.");
+        EnsureCanMutate(source, actingUserId, asClinicAdmin: true);
+        var next = await clinical.GetMaxVersionAsync(source.ClinicId, source.Code, ct) + 1;
+        var fork = CloneDefinition(source, next);
+        await clinical.AddDefinitionAsync(fork, ct);
+        await EnsurePointerAsync(source.ClinicId, source.Code, previewId: fork.Id, activeId: null, ct);
+        await uow.SaveChangesAsync(ct);
+        return await MapSummaryAsync(fork, ct);
+    }
+
+    public async Task SetChannelAsync(
+        Guid clinicId, string code, Guid? activeFormId, Guid? previewFormId, CancellationToken ct = default)
+    {
+        var normalized = code.Trim();
+        if (activeFormId is Guid aid)
+        {
+            var active = await clinical.GetDefinitionAsync(aid, includeStructure: false, ct)
+                ?? throw new InvalidOperationException("فرم Active یافت نشد.");
+            if (active.ClinicId != clinicId || !string.Equals(active.Code, normalized, StringComparison.OrdinalIgnoreCase))
+                throw new InvalidOperationException("فرم Active با کد/کلینیک هم‌خوان نیست.");
+            if (active.Status != FormPublishStatus.Published)
+                throw new InvalidOperationException("فقط نسخهٔ Published می‌تواند Active شود.");
+            await PromoteActiveAsync(active, ct);
+        }
+
+        if (previewFormId is Guid pid)
+        {
+            var preview = await clinical.GetDefinitionAsync(pid, includeStructure: false, ct)
+                ?? throw new InvalidOperationException("فرم Preview یافت نشد.");
+            if (preview.ClinicId != clinicId || !string.Equals(preview.Code, normalized, StringComparison.OrdinalIgnoreCase))
+                throw new InvalidOperationException("فرم Preview با کد/کلینیک هم‌خوان نیست.");
+            var ptr = await channels.GetAsync(clinicId, FormKind.Clinical, normalized, ct)
+                ?? throw new InvalidOperationException("کانال فرم بالینی یافت نشد.");
+            ptr.PreviewFormDefinitionId = pid;
+            ptr.UpdatedAt = DateTime.UtcNow;
+        }
+
+        await uow.SaveChangesAsync(ct);
+    }
+
+    public async Task<FormChannelDto?> GetChannelAsync(Guid clinicId, string code, CancellationToken ct = default)
+    {
+        var ptr = await channels.GetAsync(clinicId, FormKind.Clinical, code.Trim(), ct);
+        if (ptr is null) return null;
+        int? activeVer = null, previewVer = null;
+        if (ptr.ActiveFormDefinitionId is Guid aid)
+            activeVer = (await clinical.GetDefinitionAsync(aid, false, ct))?.Version;
+        if (ptr.PreviewFormDefinitionId is Guid pid)
+            previewVer = (await clinical.GetDefinitionAsync(pid, false, ct))?.Version;
+        return new FormChannelDto(ptr.Code, ptr.ActiveFormDefinitionId, activeVer, ptr.PreviewFormDefinitionId, previewVer);
+    }
+
+    public async Task<IReadOnlyList<ClinicalFormSummaryDto>> ListVersionsAsync(
+        Guid clinicId, string code, CancellationToken ct = default)
+    {
+        var list = await clinical.ListVersionsByCodeAsync(clinicId, code.Trim(), includeStructure: false, ct);
+        var result = new List<ClinicalFormSummaryDto>();
+        foreach (var f in list)
+            result.Add(await MapSummaryAsync(f, ct));
+        return result;
+    }
+
+    public async Task ApplyStructureFromPackageFormAsync(
+        Guid formId, Guid actingUserId, bool asClinicAdmin, FormPackageFormDto packageForm, CancellationToken ct = default)
+    {
+        RequireClinicAdminMutate(asClinicAdmin);
+        ValidateClinicalPackageForm(packageForm);
+        var form = await clinical.GetDefinitionAsync(formId, includeStructure: true, ct)
+            ?? throw new InvalidOperationException("فرم بالینی یافت نشد.");
+        EnsureCanMutate(form, actingUserId, asClinicAdmin: true);
+        EnsureDraftMutable(form);
+        form.Title = packageForm.Title.Trim();
+        form.SortOrder = packageForm.SortOrder;
+        form.WarningText = packageForm.WarningText;
+        form.TargetAudienceJson = string.IsNullOrWhiteSpace(packageForm.TargetAudienceJson) ? "{}" : packageForm.TargetAudienceJson;
+        form.SpecialtyTagsJson = NormalizeSpecialtyTagsJson(packageForm.SpecialtyTagsJson);
+        form.UpdatedAt = DateTime.UtcNow;
+
+        form.Items.Clear();
+        form.Sections.Clear();
+        AttachPackageStructure(form, packageForm);
+        await uow.SaveChangesAsync(ct);
+    }
+
+    public async Task<FormPackageDto> ExportPackageAsync(Guid clinicId, CancellationToken ct = default)
+    {
+        var list = await clinical.ListChannelFormsAsync(clinicId, FormChannel.Active, includeStructure: true, ct);
+        var ptrs = await channels.ListByClinicAsync(clinicId, FormKind.Clinical, ct);
+        var mapped = new List<FormPackageFormDto>();
+        foreach (var form in list)
+        {
+            var ptr = ptrs.FirstOrDefault(p => string.Equals(p.Code, form.Code, StringComparison.OrdinalIgnoreCase));
+            mapped.Add(await MapPackageFormAsync(form, ptr, ct));
+        }
+        return new FormPackageDto(PackageSchemaVersion, mapped);
     }
 
     public async Task<IReadOnlyList<ClinicalFormSummaryDto>> ListDefinitionsAsync(
@@ -179,13 +304,16 @@ public sealed class ClinicalFormService(
             asClinicAdmin ? null : actingUserId,
             includePeerDrafts: asClinicAdmin,
             ct);
-        return list.Select(MapSummary).ToList();
+        var summaries = new List<ClinicalFormSummaryDto>();
+        foreach (var f in list)
+            summaries.Add(await MapSummaryAsync(f, ct));
+        return summaries;
     }
 
     public async Task<ClinicalFormStructureDto?> GetStructureAsync(Guid formId, CancellationToken ct = default)
     {
         var form = await clinical.GetDefinitionAsync(formId, includeStructure: true, ct);
-        return form is null ? null : MapStructure(form);
+        return form is null ? null : await MapStructureAsync(form, ct);
     }
 
     public async Task<ClinicalVisitDto> EnsureOpenVisitAsync(
@@ -211,6 +339,7 @@ public sealed class ClinicalFormService(
         try
         {
             await uow.SaveChangesAsync(ct);
+            chartReadModelQueue.EnqueueRebuild(patientId);
             return MapVisit(visit);
         }
         catch (InvalidOperationException ex) when (ex.Message == "CLINICAL_VISIT_OPEN_CONFLICT")
@@ -227,6 +356,24 @@ public sealed class ClinicalFormService(
     {
         var open = await clinical.GetOpenVisitAsync(clinicId, patientId, ct);
         return open is null ? null : MapVisit(open);
+    }
+
+    public async Task<ClinicalVisitDto> AttachHisReceptionAsync(
+        Guid visitId, string? externalHisReceptionId, string? hisInsuranceExternalId, CancellationToken ct = default)
+    {
+        var visit = await clinical.GetVisitAsync(visitId, ct)
+            ?? throw new InvalidOperationException("جلسه یافت نشد.");
+        if (visit.ClosedAt is not null)
+            throw new InvalidOperationException("جلسه بسته است؛ اتصال مراجعه ممکن نیست.");
+
+        // خالی = قطع لینک
+        var rid = string.IsNullOrWhiteSpace(externalHisReceptionId) ? null : externalHisReceptionId.Trim();
+        var ins = string.IsNullOrWhiteSpace(hisInsuranceExternalId) ? null : hisInsuranceExternalId.Trim();
+        visit.ExternalHisReceptionId = rid;
+        visit.HisInsuranceExternalId = rid is null ? null : ins;
+        visit.UpdatedAt = DateTime.UtcNow;
+        await uow.SaveChangesAsync(ct);
+        return MapVisit(visit);
     }
 
     public async Task<ClinicalVisitDto> CloseVisitAsync(Guid visitId, Guid actingUserId, CancellationToken ct = default)
@@ -253,9 +400,13 @@ public sealed class ClinicalFormService(
         if (visit.PatientId != patientId || visit.ClinicId != clinicId)
             throw new InvalidOperationException("جلسه ویزیت با بیمار/کلینیک هم‌خوان نیست.");
 
-        var catalog = await clinical.ListClinicalCatalogAsync(clinicId, actingUserId, includePeerDrafts: false, ct);
-        // صف فقط Published؛ draft خود پزشک هم در builder است نه صف بیمار
-        var published = catalog.Where(f => f.Status == FormPublishStatus.Published).ToList();
+        // صف ویزیت پزشک: فقط نسخهٔ Active هر کد — نه کاتالوگ draft/نسخه‌های آرشیو
+        var channelForms = await clinical.ListChannelFormsAsync(clinicId, FormChannel.Active, includeStructure: false, ct);
+        var published = channelForms
+            .Where(f => f.Status == FormPublishStatus.Published)
+            .GroupBy(f => f.Code, StringComparer.OrdinalIgnoreCase)
+            .Select(g => g.OrderByDescending(x => x.Version).First())
+            .ToList();
         var mine = await clinical.ListVisitResponsesByAuthorAsync(visitId, actingUserId, ct);
         var mineByForm = mine.ToDictionary(r => r.FormId);
         var doctor = await users.GetByIdAsync(actingUserId, ct);
@@ -314,6 +465,14 @@ public sealed class ClinicalFormService(
             ?? throw new InvalidOperationException("فرم بالینی یافت نشد.");
         if (form.Status != FormPublishStatus.Published && status == FormResponseStatus.Submitted)
             throw new InvalidOperationException("فرم منتشر نشده است.");
+        // submit فقط روی نسخهٔ Active کانال — جلوگیری از ارسال روی Preview/آرشیو
+        if (status == FormResponseStatus.Submitted)
+        {
+            var active = await clinical.ResolveByChannelAsync(
+                form.ClinicId, form.Code, FormChannel.Active, includeStructure: false, ct);
+            if (active is null || active.Id != form.Id)
+                throw new InvalidOperationException("فقط نسخهٔ فعال فرم قابل ارسال است.");
+        }
 
         var response = await clinical.GetClinicalResponseAsync(patientId, formId, actingUserId, visitId, ct);
         if (response is null)
@@ -323,6 +482,7 @@ public sealed class ClinicalFormService(
                 PatientId = patientId,
                 FormId = formId,
                 FormCode = form.Code,
+                FormVersion = form.Version,
                 Status = FormResponseStatus.Draft,
                 AuthorUserId = actingUserId,
                 VisitId = visitId,
@@ -330,9 +490,11 @@ public sealed class ClinicalFormService(
             };
             await clinical.AddResponseAsync(response, ct);
         }
-        else if (includeAudienceHidden is bool flag)
+        else
         {
-            response.IncludeAudienceHidden = flag;
+            response.FormVersion = form.Version;
+            if (includeAudienceHidden is bool flag)
+                response.IncludeAudienceHidden = flag;
         }
 
         // merge پاسخ‌ها؛ فیلدهای خالی اجباری نیستند مگر submit و Required+visible
@@ -402,6 +564,15 @@ public sealed class ClinicalFormService(
         await UpsertConceptsFromAnswersAsync(patientId, form, response, actingUserId, ct);
 
         await uow.SaveChangesAsync(ct);
+        try
+        {
+            chartReadModelQueue.EnqueueClinicalSummaryRebuild(response.Id);
+        }
+        catch
+        {
+            // صف نباید ذخیرهٔ پاسخ را بشکند
+        }
+
         return MapResponse(response);
     }
 
@@ -486,9 +657,14 @@ public sealed class ClinicalFormService(
             if (conceptLookup.TryGetValue($"{cref.System}|{cref.ConceptKey}", out var cv)
                 && (!string.IsNullOrWhiteSpace(cv.ValueCode) || !string.IsNullOrWhiteSpace(cv.ValueRaw)))
             {
-                prefill.Add(new FormAnswerInput(item.Code, cv.ValueCode, cv.ValueRaw, cv.Notes, false));
-                answerMap[item.Code] = cv.ValueCode ?? cv.ValueRaw;
-                continue;
+                var conceptVal = cv.ValueCode ?? cv.ValueRaw;
+                // شماره پرسنلی ≠ شناسه پرونده؛ GUID از concept مشترک قدیمی را روی پرسنلی نریز
+                if (!(IsPersonnelNumberItem(item) && LooksLikeGuid(conceptVal)))
+                {
+                    prefill.Add(new FormAnswerInput(item.Code, cv.ValueCode, cv.ValueRaw, cv.Notes, false));
+                    answerMap[item.Code] = conceptVal;
+                    continue;
+                }
             }
 
             // demographics بیمار فقط برای prefillFromPatient شناخته‌شده
@@ -509,7 +685,7 @@ public sealed class ClinicalFormService(
                 .ToList();
 
         return new ClinicalHydrateDto(
-            MapStructure(form),
+            await MapStructureAsync(form, ct),
             MapVisit(visit),
             my is null ? null : MapResponse(my),
             visible,
@@ -530,6 +706,10 @@ public sealed class ClinicalFormService(
             var cref = FormConceptCoding.Resolve(item.Code, item.CodingJson);
             var existing = await clinical.GetConceptAsync(patientId, cref.System, cref.ConceptKey, ct);
             var cleared = string.IsNullOrWhiteSpace(answer.ValueCode) && string.IsNullOrWhiteSpace(answer.ValueRaw);
+            // GUID روی شماره پرسنلی مفهوم معتبر نیست — مثل خالی ذخیره کن تا concept آلوده نشود
+            if (!cleared && IsPersonnelNumberItem(item)
+                && (LooksLikeGuid(answer.ValueCode) || LooksLikeGuid(answer.ValueRaw)))
+                cleared = true;
 
             // پاک‌سازی عمدی: concept متناظر هم خالی شود تا hydrate دوباره پر نکند
             if (cleared)
@@ -569,6 +749,42 @@ public sealed class ClinicalFormService(
             }
         }
     }
+
+    /// <summary>کد/شماره پرسنلی سازمانی — ورودی دستی؛ با Patient.Id یکی نیست.</summary>
+    internal static bool IsPersonnelNumberItem(FormItem item)
+    {
+        var code = item.Code ?? "";
+        if (Regex.IsMatch(code, @"personnel|perscode|employee.?code|emp.?no|emp.?code",
+                RegexOptions.IgnoreCase | RegexOptions.CultureInvariant))
+            return true;
+        var label = Regex.Replace(item.LabelFa ?? "", @"\s+", " ").Trim();
+        if (Regex.IsMatch(label, @"شماره\s*پرسنلی|کد\s*پرسنلی|کدپرسنلی"))
+            return true;
+        if (string.IsNullOrWhiteSpace(item.CodingJson)) return false;
+        try
+        {
+            using var doc = JsonDocument.Parse(item.CodingJson);
+            if (doc.RootElement.TryGetProperty("aiTags", out var tags)
+                && tags.ValueKind == JsonValueKind.Array)
+            {
+                foreach (var t in tags.EnumerateArray())
+                {
+                    var s = t.GetString() ?? "";
+                    if (Regex.IsMatch(s, @"personnelcode|personnel|employeecode",
+                            RegexOptions.IgnoreCase | RegexOptions.CultureInvariant))
+                        return true;
+                }
+            }
+        }
+        catch (JsonException)
+        {
+            // Coding خراب — فقط code/label
+        }
+        return false;
+    }
+
+    internal static bool LooksLikeGuid(string? value) =>
+        Guid.TryParse((value ?? "").Trim(), out _);
 
     private static FormAnswerInput? TryPrefillFromPatient(FormItem item, Patient patient)
     {
@@ -614,6 +830,8 @@ public sealed class ClinicalFormService(
     public async Task<FormPackageImportResult> ImportPackageAsync(
         Guid clinicId, FormPackageDto package, CancellationToken ct = default)
     {
+        if (package.SchemaVersion != PackageSchemaVersion && package.SchemaVersion != 2)
+            throw new InvalidOperationException($"schemaVersion پشتیبانی‌نشده: {package.SchemaVersion}");
         if (package.Forms is null || package.Forms.Count == 0)
             throw new InvalidOperationException("بسته خالی است.");
 
@@ -621,81 +839,71 @@ public sealed class ClinicalFormService(
         foreach (var pf in package.Forms)
         {
             ValidateClinicalPackageForm(pf);
-            var collision = await preAdmitForms.GetByClinicAndCodeAsync(clinicId, pf.Code.Trim(), includeStructure: false, ct);
-            if (collision is not null)
+            var code = pf.Code.Trim();
+            var preAdmitReserved = await preAdmitForms.ListVersionsByCodeAsync(
+                clinicId, FormKind.PreAdmit, code, includeStructure: false, ct);
+            if (preAdmitReserved.Count > 0)
                 throw new InvalidOperationException(
-                    $"کد «{pf.Code}» برای فرم پیش‌پذیرش رزرو است؛ برای فرم بالینی کد دیگری بگذارید.");
+                    $"کد «{code}» برای فرم پیش‌پذیرش رزرو است؛ برای فرم بالینی کد دیگری بگذارید.");
 
-            var existing = await clinical.GetByClinicAndCodeAsync(clinicId, pf.Code.Trim(), includeStructure: true, ct);
-            FormDefinition form;
-            if (existing is null)
+            var maxVer = await clinical.GetMaxVersionAsync(clinicId, code, ct);
+            var version = pf.Version > maxVer ? pf.Version : maxVer + 1;
+            var status = string.Equals(pf.Status, "published", StringComparison.OrdinalIgnoreCase)
+                ? FormPublishStatus.Published
+                : FormPublishStatus.Draft;
+
+            // insert-only — seed هر بار نسخهٔ جدید می‌سازد؛ mutate روی Published ممنوع
+            var form = new FormDefinition
             {
-                form = new FormDefinition
-                {
-                    ClinicId = clinicId,
-                    Code = pf.Code.Trim(),
-                    Title = pf.Title.Trim(),
-                    Version = pf.Version > 0 ? pf.Version : 1,
-                    SortOrder = pf.SortOrder,
-                    WarningText = pf.WarningText,
-                    TargetAudienceJson = string.IsNullOrWhiteSpace(pf.TargetAudienceJson) ? "{}" : pf.TargetAudienceJson,
-                    Status = string.Equals(pf.Status, "published", StringComparison.OrdinalIgnoreCase)
-                        ? FormPublishStatus.Published
-                        : FormPublishStatus.Draft,
-                    Kind = FormKind.Clinical,
-                    OwnerScope = FormOwnerScope.Clinic,
-                    OwnerUserId = null,
-                    SpecialtyTagsJson = NormalizeSpecialtyTagsJson(pf.SpecialtyTagsJson)
-                };
-                AttachPackageStructure(form, pf);
-                await clinical.AddDefinitionAsync(form, ct);
-                await uow.SaveChangesAsync(ct);
+                ClinicId = clinicId,
+                Code = code,
+                Title = pf.Title.Trim(),
+                Version = version,
+                SortOrder = pf.SortOrder,
+                WarningText = pf.WarningText,
+                TargetAudienceJson = string.IsNullOrWhiteSpace(pf.TargetAudienceJson) ? "{}" : pf.TargetAudienceJson,
+                Status = status,
+                Kind = FormKind.Clinical,
+                OwnerScope = FormOwnerScope.Clinic,
+                OwnerUserId = null,
+                SpecialtyTagsJson = NormalizeSpecialtyTagsJson(pf.SpecialtyTagsJson)
+            };
+            AttachPackageStructure(form, pf);
+            await clinical.AddDefinitionAsync(form, ct);
+            await uow.SaveChangesAsync(ct);
+
+            Guid? activeId = status == FormPublishStatus.Published ? form.Id : null;
+            Guid? previewId = form.Id;
+            if (pf.Channel?.ActiveVersion is int av)
+            {
+                var match = (await clinical.ListVersionsByCodeAsync(clinicId, code, false, ct))
+                    .FirstOrDefault(x => x.Version == av && x.Status == FormPublishStatus.Published);
+                if (match is not null) activeId = match.Id;
             }
-            else
+            if (pf.Channel?.PreviewVersion is int pv)
             {
-                form = existing;
-                form.Title = pf.Title.Trim();
-                form.Version = pf.Version > 0 ? pf.Version : form.Version;
-                form.SortOrder = pf.SortOrder;
-                form.WarningText = pf.WarningText;
-                form.TargetAudienceJson = string.IsNullOrWhiteSpace(pf.TargetAudienceJson) ? "{}" : pf.TargetAudienceJson;
-                form.SpecialtyTagsJson = NormalizeSpecialtyTagsJson(pf.SpecialtyTagsJson);
-                form.UpdatedAt = DateTime.UtcNow;
-                if (string.Equals(pf.Status, "published", StringComparison.OrdinalIgnoreCase))
-                    form.Status = FormPublishStatus.Published;
-
-                // seed سیستم: بدون گیت مالک؛ ساختار را مستقیم upsert می‌کنیم
-                await UpsertStructureAsync(
-                    form.Id,
-                    actingUserId: Guid.Empty,
-                    asClinicAdmin: true,
-                    pf.Sections.Select(s => new FormSectionUpsert(null, s.Code, s.Title, s.SortOrder, s.GuideText)).ToList(),
-                    pf.Items.Select(i => new FormItemUpsert(
-                        null, i.SectionCode, i.Code, i.LabelFa, i.InputType, i.Required, i.SortOrder,
-                        i.VisibilityRulesJson, i.HelpText, i.SelectOptionsJson, i.CodingJson)).ToList(),
-                    ct);
-
-                form = await clinical.GetByClinicAndCodeAsync(clinicId, pf.Code.Trim(), includeStructure: true, ct)
-                    ?? throw new InvalidOperationException("فرم بالینی پس از import یافت نشد.");
-                foreach (var i in pf.Items)
-                {
-                    var entity = form.Items.FirstOrDefault(x => x.Code == i.Code);
-                    if (entity is null) continue;
-                    entity.NotesPolicy = string.IsNullOrWhiteSpace(i.NotesPolicy) ? "never" : i.NotesPolicy;
-                    entity.PrefillFromPatient = i.PrefillFromPatient;
-                    entity.ReadOnlyIfPrefill = i.ReadOnlyIfPrefill;
-                    entity.UpdatedAt = DateTime.UtcNow;
-                }
-                foreach (var s in pf.Sections)
-                {
-                    var sec = form.Sections.FirstOrDefault(x => x.Code == s.Code);
-                    if (sec is null) continue;
-                    sec.TimeWindowHint = s.TimeWindowHint;
-                    sec.UpdatedAt = DateTime.UtcNow;
-                }
-                await uow.SaveChangesAsync(ct);
+                var match = (await clinical.ListVersionsByCodeAsync(clinicId, code, false, ct))
+                    .FirstOrDefault(x => x.Version == pv);
+                if (match is not null) previewId = match.Id;
             }
 
+            if (activeId is Guid aid)
+            {
+                var activeForm = await clinical.GetDefinitionAsync(aid, false, ct)
+                    ?? throw new InvalidOperationException("Active پس از import یافت نشد.");
+                await PromoteActiveAsync(activeForm, ct);
+            }
+            await EnsurePointerAsync(clinicId, code, previewId, activeId: null, ct);
+            if (activeId is Guid a2)
+            {
+                var ptr = await channels.GetAsync(clinicId, FormKind.Clinical, code, ct);
+                if (ptr is not null)
+                {
+                    ptr.ActiveFormDefinitionId = a2;
+                    ptr.UpdatedAt = DateTime.UtcNow;
+                }
+            }
+            await uow.SaveChangesAsync(ct);
             codes.Add(form.Code);
         }
 
@@ -813,39 +1021,205 @@ public sealed class ClinicalFormService(
         return score;
     }
 
+    private static void RequireClinicAdminMutate(bool asClinicAdmin)
+    {
+        if (!asClinicAdmin)
+            throw new UnauthorizedAccessException("طراحی/انتشار فرم بالینی فقط برای ادمین کلینیک یا ادمین کل مجاز است.");
+    }
+
     private static void EnsureCanMutate(FormDefinition form, Guid actingUserId, bool asClinicAdmin)
     {
         if (form.Kind != FormKind.Clinical)
             throw new InvalidOperationException("فقط فرم بالینی از این سرویس قابل ویرایش است.");
 
-        if (form.OwnerScope == FormOwnerScope.Clinic)
+        // mutate جدید فقط سطح کلینیک؛ فرم‌های قدیمی Specialist فقط خواندنی در صف تکمیل می‌مانند
+        if (form.OwnerScope != FormOwnerScope.Clinic || !asClinicAdmin)
+            throw new UnauthorizedAccessException("فقط ادمین کلینیک / ادمین کل می‌تواند فرم بالینی کلینیک را ویرایش کند.");
+        _ = actingUserId;
+    }
+
+    private async Task<ClinicalFormSummaryDto> MapSummaryAsync(FormDefinition f, CancellationToken ct)
+    {
+        var (isActive, isPreview) = await ChannelFlagsAsync(f, ct);
+        return new ClinicalFormSummaryDto(
+            f.Id, f.Code, f.Title, f.Status.ToString(), f.Version,
+            f.OwnerScope.ToString(), f.OwnerUserId, f.SortOrder, f.TargetAudienceJson, f.SpecialtyTagsJson,
+            isActive, isPreview);
+    }
+
+    private async Task<ClinicalFormStructureDto> MapStructureAsync(FormDefinition form, CancellationToken ct)
+    {
+        var (isActive, isPreview) = await ChannelFlagsAsync(form, ct);
+        return new ClinicalFormStructureDto(
+            form.Id, form.Code, form.Title, form.Status.ToString(), form.Version,
+            form.OwnerScope.ToString(), form.OwnerUserId, form.TargetAudienceJson, form.WarningText,
+            form.Sections.OrderBy(s => s.SortOrder).Select(s => new FormSectionDto(s.Id, s.Code, s.Title, s.SortOrder, s.GuideText)).ToList(),
+            form.Items.OrderBy(i => i.SortOrder).Select(i => new FormItemDto(
+                i.Id, i.SectionId, i.Code, i.LabelFa, i.InputType, i.Required, i.SortOrder,
+                i.VisibilityRulesJson, i.HelpText, i.NotesPolicy, i.PrefillFromPatient, i.ReadOnlyIfPrefill,
+                i.SelectOptionsJson, i.CodingJson)).ToList(),
+            form.SpecialtyTagsJson, isActive, isPreview);
+    }
+
+    private async Task<FormPackageFormDto> MapPackageFormAsync(FormDefinition form, FormChannelPointer? ptr, CancellationToken ct)
+    {
+        var sectionCodeById = form.Sections.ToDictionary(s => s.Id, s => s.Code);
+        int? activeVer = null, previewVer = null;
+        if (ptr?.ActiveFormDefinitionId is Guid aid)
+            activeVer = (await clinical.GetDefinitionAsync(aid, false, ct))?.Version;
+        if (ptr?.PreviewFormDefinitionId is Guid pid)
+            previewVer = (await clinical.GetDefinitionAsync(pid, false, ct))?.Version;
+
+        return new FormPackageFormDto(
+            form.Code, form.Title, form.Version, form.Status.ToString().ToLowerInvariant(), form.SortOrder, form.WarningText,
+            form.TargetAudienceJson,
+            form.Sections.OrderBy(s => s.SortOrder)
+                .Select(s => new FormPackageSectionDto(s.Code, s.Title, s.SortOrder, s.TimeWindowHint, s.GuideText)).ToList(),
+            form.Items.OrderBy(i => i.SortOrder).Select(i => new FormPackageItemDto(
+                sectionCodeById.GetValueOrDefault(i.SectionId, ""),
+                i.Code, i.LabelFa, i.InputType, i.Required, i.SortOrder,
+                i.VisibilityRulesJson, i.HelpText, i.NotesPolicy, i.PrefillFromPatient,
+                i.ReadOnlyIfPrefill, i.SelectOptionsJson, i.CodingJson)).ToList(),
+            form.SpecialtyTagsJson,
+            new FormPackageChannelDto(activeVer, previewVer));
+    }
+
+    private async Task<(bool IsActive, bool IsPreview)> ChannelFlagsAsync(FormDefinition form, CancellationToken ct)
+    {
+        var ptr = await channels.GetAsync(form.ClinicId, FormKind.Clinical, form.Code, ct);
+        return (ptr?.ActiveFormDefinitionId == form.Id, ptr?.PreviewFormDefinitionId == form.Id);
+    }
+
+    private async Task EnsurePointerAsync(
+        Guid clinicId, string code, Guid? previewId, Guid? activeId, CancellationToken ct)
+    {
+        var ptr = await channels.GetAsync(clinicId, FormKind.Clinical, code, ct);
+        if (ptr is null)
         {
-            if (!asClinicAdmin)
-                throw new UnauthorizedAccessException("فقط ادمین کلینیک می‌تواند فرم بالینی کلینیک را ویرایش کند.");
+            ptr = new FormChannelPointer
+            {
+                ClinicId = clinicId,
+                Kind = FormKind.Clinical,
+                Code = code,
+                PreviewFormDefinitionId = previewId,
+                ActiveFormDefinitionId = activeId
+            };
+            await channels.AddAsync(ptr, ct);
             return;
         }
 
-        // فرم اختصاصی پزشک — حتی Admin کلینیک جایگزین evidence نوشتنی Specialist نمی‌شود
-        if (form.OwnerUserId != actingUserId)
-            throw new UnauthorizedAccessException("فقط مالک فرم اختصاصی مجاز به ویرایش است.");
+        if (previewId is Guid p) ptr.PreviewFormDefinitionId = p;
+        if (activeId is Guid a) ptr.ActiveFormDefinitionId = a;
+        ptr.UpdatedAt = DateTime.UtcNow;
     }
 
-    private static ClinicalFormSummaryDto MapSummary(FormDefinition f) => new(
-        f.Id, f.Code, f.Title, f.Status.ToString(), f.Version,
-        f.OwnerScope.ToString(), f.OwnerUserId, f.SortOrder, f.TargetAudienceJson, f.SpecialtyTagsJson);
+    private async Task PromoteActiveAsync(FormDefinition form, CancellationToken ct)
+    {
+        var siblings = await clinical.ListVersionsByCodeAsync(form.ClinicId, form.Code, false, ct);
+        foreach (var s in siblings.Where(x => x.Id != form.Id && x.Status == FormPublishStatus.Published))
+        {
+            s.Status = FormPublishStatus.Archived;
+            s.UpdatedAt = DateTime.UtcNow;
+        }
 
-    private static ClinicalFormStructureDto MapStructure(FormDefinition form) => new(
-        form.Id, form.Code, form.Title, form.Status.ToString(), form.Version,
-        form.OwnerScope.ToString(), form.OwnerUserId, form.TargetAudienceJson, form.WarningText,
-        form.Sections.OrderBy(s => s.SortOrder).Select(s => new FormSectionDto(s.Id, s.Code, s.Title, s.SortOrder, s.GuideText)).ToList(),
-        form.Items.OrderBy(i => i.SortOrder).Select(i => new FormItemDto(
-            i.Id, i.SectionId, i.Code, i.LabelFa, i.InputType, i.Required, i.SortOrder,
-            i.VisibilityRulesJson, i.HelpText, i.NotesPolicy, i.PrefillFromPatient, i.ReadOnlyIfPrefill,
-            i.SelectOptionsJson, i.CodingJson)).ToList(),
-        form.SpecialtyTagsJson);
+        var ptr = await channels.GetAsync(form.ClinicId, FormKind.Clinical, form.Code, ct);
+        if (ptr is null)
+        {
+            await channels.AddAsync(new FormChannelPointer
+            {
+                ClinicId = form.ClinicId,
+                Kind = FormKind.Clinical,
+                Code = form.Code,
+                ActiveFormDefinitionId = form.Id,
+                PreviewFormDefinitionId = form.Id
+            }, ct);
+        }
+        else
+        {
+            ptr.ActiveFormDefinitionId = form.Id;
+            ptr.UpdatedAt = DateTime.UtcNow;
+        }
+    }
+
+    private static FormDefinition CloneDefinition(FormDefinition source, int nextVersion)
+    {
+        var fork = new FormDefinition
+        {
+            ClinicId = source.ClinicId,
+            Code = source.Code,
+            Title = source.Title,
+            Version = nextVersion,
+            Status = FormPublishStatus.Draft,
+            SortOrder = source.SortOrder,
+            WarningText = source.WarningText,
+            TargetAudienceJson = source.TargetAudienceJson,
+            Kind = FormKind.Clinical,
+            OwnerScope = FormOwnerScope.Clinic,
+            OwnerUserId = null,
+            SpecialtyTagsJson = source.SpecialtyTagsJson
+        };
+        var sectionMap = new Dictionary<Guid, FormSection>();
+        foreach (var s in source.Sections.OrderBy(x => x.SortOrder))
+        {
+            var ns = new FormSection
+            {
+                FormId = fork.Id,
+                Code = s.Code,
+                Title = s.Title,
+                SortOrder = s.SortOrder,
+                TimeWindowHint = s.TimeWindowHint,
+                GuideText = s.GuideText
+            };
+            fork.Sections.Add(ns);
+            sectionMap[s.Id] = ns;
+        }
+        foreach (var i in source.Items.OrderBy(x => x.SortOrder))
+        {
+            if (!sectionMap.TryGetValue(i.SectionId, out var sec)) continue;
+            fork.Items.Add(new FormItem
+            {
+                FormId = fork.Id,
+                SectionId = sec.Id,
+                Code = i.Code,
+                LabelFa = i.LabelFa,
+                InputType = i.InputType,
+                Required = i.Required,
+                SortOrder = i.SortOrder,
+                VisibilityRulesJson = i.VisibilityRulesJson,
+                HelpText = i.HelpText,
+                NotesPolicy = i.NotesPolicy,
+                PrefillFromPatient = i.PrefillFromPatient,
+                ReadOnlyIfPrefill = i.ReadOnlyIfPrefill,
+                SelectOptionsJson = i.SelectOptionsJson,
+                CodingJson = i.CodingJson
+            });
+        }
+        return fork;
+    }
+
+    private async Task EnqueueClinicalSummariesForFormSafeAsync(Guid formId, CancellationToken ct)
+    {
+        try
+        {
+            var ids = await clinical.ListResponseIdsByFormIdAsync(formId, ct);
+            foreach (var id in ids)
+                chartReadModelQueue.EnqueueClinicalSummaryRebuild(id);
+        }
+        catch
+        {
+            // صف نباید Publish/ساختار را بشکند
+        }
+    }
+
+    private static void EnsureDraftMutable(FormDefinition form)
+    {
+        if (form.Status != FormPublishStatus.Draft)
+            throw new InvalidOperationException("نسخهٔ منتشر/آرشیو قفل است؛ ابتدا Fork بزنید.");
+    }
 
     private static ClinicalVisitDto MapVisit(ClinicalVisit v) =>
-        new(v.Id, v.ClinicId, v.PatientId, v.OpenedByUserId, v.OpenedAt, v.ClosedAt);
+        new(v.Id, v.ClinicId, v.PatientId, v.OpenedByUserId, v.OpenedAt, v.ClosedAt,
+            v.ExternalHisReceptionId, v.HisInsuranceExternalId);
 
     private static ClinicalResponseDto MapResponse(FormResponse r) => new(
         r.Id, r.PatientId, r.FormId, r.FormCode, r.AuthorUserId!.Value, r.VisitId!.Value,

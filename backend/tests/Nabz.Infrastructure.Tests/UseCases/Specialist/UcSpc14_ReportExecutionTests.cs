@@ -70,6 +70,11 @@ public sealed class UcSpc14_ReportExecutionTests
         Assert.Contains("بیمار تست", text.Text);
         var stub = Assert.Single(model.Blocks, b => b.Type == ReportBlockTypes.AiSummaryStub);
         Assert.Equal("disabled_stub", stub.Status);
+        // هدر فارسی ستون از تعریف قالب به رندر پاس می‌شود (UC-SPC-14 UI)
+        var table = Assert.Single(model.Blocks, b => b.Id == "ans");
+        Assert.NotNull(table.Columns);
+        Assert.Contains(table.Columns!, c => c.Key == "itemCode" && c.Header == "کد");
+        Assert.Contains(table.Columns!, c => c.Key == "value" && c.Header == "مقدار");
         Assert.Contains(h.Store.PlatformAudit, a => a.Action == "REPORT_EXECUTE");
     }
 
@@ -161,12 +166,13 @@ public sealed class UcSpc14_ReportExecutionTests
         var (patient, _) = h.SeedPatient(clinicId);
         var specialistId = Guid.NewGuid();
         var clinical = h.CreateClinicalFormService();
+        var adminId = Guid.NewGuid();
         var form = await clinical.UpsertDefinitionAsync(
-            clinicId, specialistId, false, null, "rpt_c1", "فرم گزارش", null, "{}", null);
-        await clinical.UpsertStructureAsync(form.Id, specialistId, false,
+            clinicId, adminId, true, null, "rpt_c1", "فرم گزارش", null, "{}", null);
+        await clinical.UpsertStructureAsync(form.Id, adminId, true,
             [new FormSectionUpsert(null, "S1", "ب", 1, null)],
             [new FormItemUpsert(null, "S1", "Q1", "س", "text", false, 1, null, null, null, "{}")]);
-        await clinical.PublishAsync(form.Id, specialistId, false);
+        await clinical.PublishAsync(form.Id, adminId, true);
         var visit = await clinical.EnsureOpenVisitAsync(clinicId, patient.Id, specialistId);
         await clinical.SaveResponseAsync(
             patient.Id, form.Id, visit.Id, specialistId, FormResponseStatus.Draft,

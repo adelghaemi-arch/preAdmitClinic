@@ -15,6 +15,7 @@
   "dependencies": {
     "@jalali-js/react": "^0.4.3",
     "@mediapipe/tasks-vision": "^1.2.3",
+    "@monaco-editor/react": "^4.7.0",
     "leaflet": "^1.9.4",
     "lucide-react": "^0.511.0",
     "pdfjs-dist": "^6.5.438",

@@ -48,6 +48,7 @@
 | [`shared/integration-id-map-and-glossary.md`](shared/integration-id-map-and-glossary.md) | واژه‌نامه و قرارداد View/SP یکپارچه‌سازی HIS/LIS/PACS |
 | [`shared/integration-data-request-his-pacs.md`](shared/integration-data-request-his-pacs.md) | بستهٔ یکجا درخواست داده از ورود تا ترخیص بالینی (بدون مالی) |
 | [`shared/integration-data-request-pacs-only.md`](shared/integration-data-request-pacs-only.md) | بستهٔ فقط-PACS + تجمیع دو منبع |
+| [`shared/integration-his-view-reality-map.md`](shared/integration-his-view-reality-map.md) | تحلیل واقعی ویوهای `usp_nafas_*`؛ فایل‌اول+کدملی؛ HisReception (داخلی نفس) |
 | [`شرط-نمایش-و-مخاطب-پرسشنامه.md`](شرط-نمایش-و-مخاطب-پرسشنامه.md) | ماتریس شرط نمایش سوالات + seed/API و import/export بسته |
 | [`forms/visit/`](forms/visit/) | پروتوتایپ HTML ویزیت عدل (مرجع نویسنده؛ runtime = `clinical-form-catalog.seed.json`) |
 | [`processes/README.md`](processes/README.md) | فرایندهای کاری v1 |

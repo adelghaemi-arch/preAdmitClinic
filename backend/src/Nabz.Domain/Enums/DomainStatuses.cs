@@ -33,6 +33,13 @@ public enum FormOwnerScope
     Specialist = 1
 }
 
+/// <summary>کانال resolve فرم — runtime محصول فقط Active؛ Preview برای Admin/Platform.</summary>
+public enum FormChannel
+{
+    Active = 0,
+    Preview = 1
+}
+
 /// <summary>
 /// قیف پیش‌ثبت‌نام قرارداد — مستقل از نوبت‌دهی (خارج v1).
 /// </summary>

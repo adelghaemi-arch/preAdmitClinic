@@ -1,11 +1,11 @@
 /*
  File: frontend/my/src/lib/person-identity.ts
- Description: نام نمایشی، سن از تولد، اعتبارسنجی/نرمال کدملی و موبایل (+98→09)، clamp ورودی
+ Description: نام نمایشی، سن از تولد، نمایش شمسی+سن، اعتبارسنجی/نرمال کدملی و موبایل
  Parent Dependencies: persian, date-iso
  */
 
 import { gregorianIsoToJalaliDate, jalaliFieldsToGregorianIso } from "@/lib/date-iso";
-import { toLatinDigits } from "@/lib/persian";
+import { formatFaDate, toFaDigits, toLatinDigits } from "@/lib/persian";
 
 export function displayFullName(firstName?: string | null, lastName?: string | null): string {
   const first = (firstName ?? "").trim();
@@ -13,6 +13,14 @@ export function displayFullName(firstName?: string | null, lastName?: string | n
   if (!first) return last;
   if (!last) return first;
   return `${first} ${last}`;
+}
+
+/** فقط برای هیدرات از دادهٔ قدیمی تک‌فیلد؛ ورودی کاربر باید جدا باشد */
+export function splitPersonName(fullName?: string | null): { firstName: string; lastName: string } {
+  const parts = (fullName ?? "").trim().split(/\s+/).filter(Boolean);
+  if (parts.length === 0) return { firstName: "", lastName: "" };
+  if (parts.length === 1) return { firstName: parts[0], lastName: "" };
+  return { firstName: parts[0], lastName: parts.slice(1).join(" ") };
 }
 
 export function ageFromBirthIso(birthIso?: string | null, asOf = new Date()): number | null {
@@ -205,4 +213,30 @@ export function birthIsoToFaLabel(iso?: string | null): string {
   const j = gregorianIsoToJalaliDate(iso);
   if (!j) return iso;
   return `${j.year}/${String(j.month).padStart(2, "0")}/${String(j.day).padStart(2, "0")}`;
+}
+
+/** تشخیص فیلد تاریخ تولد برای نمایش شمسی + سن. */
+export function isBirthDateFieldMeta(opts: {
+  code?: string | null;
+  labelFa?: string | null;
+  prefillFromPatient?: string | null;
+}): boolean {
+  if ((opts.prefillFromPatient ?? "").trim() === "birthDate") return true;
+  return /birthDate|birth_date|تاریخ\s*تولد/i.test(`${opts.code ?? ""} ${opts.labelFa ?? ""}`);
+}
+
+/**
+ * نمایش تاریخ تولد برای UI: شمسی فارسی + سن محاسبه‌شده.
+ * ISO ذخیره‌ای عوض نمی‌شود؛ فقط برچسب نمایش.
+ */
+export function formatBirthIsoWithAge(
+  iso?: string | null,
+  fallbackAge?: number | null
+): string {
+  const raw = (iso ?? "").trim().slice(0, 10);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(raw)) return raw || "—";
+  const fa = formatFaDate(raw);
+  const age = ageFromBirthIso(raw) ?? fallbackAge ?? null;
+  if (age != null) return `${fa} (${toFaDigits(age)} ساله)`;
+  return fa;
 }

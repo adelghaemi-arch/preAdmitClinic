@@ -1,6 +1,6 @@
 /*
  File: backend/src/Nabz.Api/Controllers/ClinicalFormsController.cs
- Description: API فرم بالینی — تعریف، visit، صف، draft/submit، peer، hydrate
+ Description: API فرم بالینی — کانال، package، fork، visit، صف، hydrate
  Parent Dependencies: IClinicalFormService, CurrentUserExtensions
  */
 
@@ -32,32 +32,68 @@ public sealed class ClinicalFormsController(IClinicalFormService clinical) : Con
         return f is null ? NotFound() : Ok(f);
     }
 
-    [Authorize(Roles = "Admin,Specialist,Platform")]
+    /// <summary>UC-ADM-27 — طراحی فقط Admin/Platform؛ پزشک دیگر فرم نمی‌سازد.</summary>
+    [Authorize(Roles = "Admin,Platform")]
     [HttpPost("definitions")]
     public async Task<IActionResult> UpsertDefinition([FromQuery] Guid clinicId, [FromBody] ClinicalUpsertBody body, CancellationToken ct)
-    {
-        // پزشک فقط فرم اختصاصی؛ ادمین/پلتفرم فرم کلینیک
-        if (!AsClinicAdmin && (User.IsInRole("Specialist") is false))
-            return Forbid();
-        return Ok(await clinical.UpsertDefinitionAsync(
-            clinicId, User.GetUserId(), AsClinicAdmin,
+        => Ok(await clinical.UpsertDefinitionAsync(
+            clinicId, User.GetUserId(), asClinicAdmin: true,
             body.FormId, body.Code, body.Title, body.WarningText, body.TargetAudienceJson ?? "{}",
             body.SortOrder, body.SpecialtyTagsJson, ct));
-    }
 
-    [Authorize(Roles = "Admin,Specialist,Platform")]
+    [Authorize(Roles = "Admin,Platform")]
     [HttpPut("definitions/{id:guid}/structure")]
     public async Task<IActionResult> UpsertStructure(Guid id, [FromBody] ClinicalStructureBody body, CancellationToken ct)
     {
-        await clinical.UpsertStructureAsync(id, User.GetUserId(), AsClinicAdmin, body.Sections, body.Items, ct);
+        await clinical.UpsertStructureAsync(id, User.GetUserId(), asClinicAdmin: true, body.Sections, body.Items, ct);
         return Ok(new { ok = true });
     }
 
-    [Authorize(Roles = "Admin,Specialist,Platform")]
+    [Authorize(Roles = "Admin,Platform")]
+    [HttpGet("package")]
+    public async Task<IActionResult> ExportPackage([FromQuery] Guid clinicId, CancellationToken ct)
+        => Ok(await clinical.ExportPackageAsync(clinicId, ct));
+
+    [Authorize(Roles = "Admin,Platform")]
+    [HttpPost("package")]
+    public async Task<IActionResult> ImportPackage([FromQuery] Guid clinicId, [FromBody] FormPackageDto body, CancellationToken ct)
+        => Ok(await clinical.ImportPackageAsync(clinicId, body, ct));
+
+    [Authorize(Roles = "Admin,Platform")]
     [HttpPost("definitions/{id:guid}/publish")]
-    public async Task<IActionResult> Publish(Guid id, CancellationToken ct)
+    public async Task<IActionResult> Publish(Guid id, [FromQuery] bool setActive = true, CancellationToken ct = default)
     {
-        await clinical.PublishAsync(id, User.GetUserId(), AsClinicAdmin, ct);
+        await clinical.PublishAsync(id, User.GetUserId(), asClinicAdmin: true, setActive, ct);
+        return Ok(new { ok = true });
+    }
+
+    [Authorize(Roles = "Admin,Platform")]
+    [HttpPost("definitions/{id:guid}/fork")]
+    public async Task<IActionResult> Fork(Guid id, CancellationToken ct)
+        => Ok(await clinical.ForkFormAsync(id, User.GetUserId(), asClinicAdmin: true, ct));
+
+    [Authorize(Roles = "Admin,Platform")]
+    [HttpPut("channels/{code}")]
+    public async Task<IActionResult> SetChannel(
+        string code, [FromQuery] Guid clinicId, [FromBody] FormSetChannelBody body, CancellationToken ct)
+    {
+        await clinical.SetChannelAsync(clinicId, code, body.ActiveFormId, body.PreviewFormId, ct);
+        return Ok(new { ok = true });
+    }
+
+    [Authorize(Roles = "Admin,Platform")]
+    [HttpGet("channels/{code}")]
+    public async Task<IActionResult> GetChannel(string code, [FromQuery] Guid clinicId, CancellationToken ct)
+    {
+        var ch = await clinical.GetChannelAsync(clinicId, code, ct);
+        return ch is null ? NotFound() : Ok(ch);
+    }
+
+    [Authorize(Roles = "Admin,Platform")]
+    [HttpPost("definitions/{id:guid}/structure-from-json")]
+    public async Task<IActionResult> StructureFromJson(Guid id, [FromBody] FormPackageFormDto body, CancellationToken ct)
+    {
+        await clinical.ApplyStructureFromPackageFormAsync(id, User.GetUserId(), asClinicAdmin: true, body, ct);
         return Ok(new { ok = true });
     }
 
@@ -79,6 +115,22 @@ public sealed class ClinicalFormsController(IClinicalFormService clinical) : Con
     public async Task<IActionResult> CloseVisit(Guid id, CancellationToken ct)
         => Ok(await clinical.CloseVisitAsync(id, User.GetUserId(), ct));
 
+    /// <summary>UC-SPC-23 — اتصال/قطع HisReception به جلسهٔ باز.</summary>
+    [Authorize(Roles = "Specialist")]
+    [HttpPut("visits/{id:guid}/his-reception")]
+    public async Task<IActionResult> AttachHisReception(Guid id, [FromBody] AttachHisReceptionBody body, CancellationToken ct)
+    {
+        try
+        {
+            return Ok(await clinical.AttachHisReceptionAsync(
+                id, body.ExternalHisReceptionId, body.HisInsuranceExternalId, ct));
+        }
+        catch (InvalidOperationException ex)
+        {
+            return BadRequest(new { error = ex.Message });
+        }
+    }
+
     [Authorize(Roles = "Specialist")]
     [HttpGet("patients/{patientId:guid}/form-queue")]
     public async Task<IActionResult> FormQueue(
@@ -89,12 +141,20 @@ public sealed class ClinicalFormsController(IClinicalFormService clinical) : Con
     [HttpPost("responses")]
     public async Task<IActionResult> SaveResponse([FromBody] ClinicalSaveResponseBody body, CancellationToken ct)
     {
-        var status = string.Equals(body.Status, "Submitted", StringComparison.OrdinalIgnoreCase)
-            ? FormResponseStatus.Submitted
-            : FormResponseStatus.Draft;
-        return Ok(await clinical.SaveResponseAsync(
-            body.PatientId, body.FormId, body.VisitId, User.GetUserId(),
-            status, body.Answers ?? [], body.IncludeAudienceHidden, ct));
+        try
+        {
+            var status = string.Equals(body.Status, "Submitted", StringComparison.OrdinalIgnoreCase)
+                ? FormResponseStatus.Submitted
+                : FormResponseStatus.Draft;
+            return Ok(await clinical.SaveResponseAsync(
+                body.PatientId, body.FormId, body.VisitId, User.GetUserId(),
+                status, body.Answers ?? [], body.IncludeAudienceHidden, ct));
+        }
+        catch (InvalidOperationException ex)
+        {
+            // فیلد اجباری خالی و غیره — 400 با پیام فارسی، نه 500 مبهم
+            return BadRequest(new { error = ex.Message });
+        }
     }
 
     [Authorize(Roles = "Specialist")]
@@ -127,6 +187,10 @@ public sealed record ClinicalUpsertBody(
 
 public sealed record ClinicalVisitBody(Guid ClinicId, Guid PatientId);
 
+public sealed record AttachHisReceptionBody(string? ExternalHisReceptionId, string? HisInsuranceExternalId = null);
+
 public sealed record ClinicalSaveResponseBody(
     Guid PatientId, Guid FormId, Guid VisitId, string Status, List<FormAnswerInput>? Answers,
     bool? IncludeAudienceHidden = null);
+
+public sealed record FormSetChannelBody(Guid? ActiveFormId, Guid? PreviewFormId);

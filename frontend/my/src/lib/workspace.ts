@@ -122,11 +122,9 @@ export const OPS_PAGES: AppPage[] = [
 export const OPS_ROLES_HIDDEN_FROM_SWITCHER: WorkspaceRole[] = ["reception", "paraclinic"];
 
 /**
- * Temporary kill-switch for companion (همراه) linking / role.
- * Patient self-journey pages (companion-intake/map/records) stay available.
- * Flip to true in a later phase to restore companion UX without further refactor.
+ * موج ۷ — Companion Lite: فقط‌خواندنی + لینک همراه + نوتیف فراخوان درون‌برنامه‌ای.
  */
-export const COMPANION_FEATURE_ENABLED = false;
+export const COMPANION_FEATURE_ENABLED = true;
 
 /** Pages that only exist for companion linking / privacy management. */
 export const COMPANION_FEATURE_PAGES: AppPage[] = ["companion-links", "patient-privacy"];
@@ -136,6 +134,18 @@ export const COMPANION_FEATURE_PAGES: AppPage[] = ["companion-links", "patient-p
  * خاموش کردن این فلگ فقط برای فازهای آیندهٔ غیر-v1 مجاز است.
  */
 export const V1_PRODUCT_SURFACE = true;
+
+/** موج ۶ — پل روزمراجعه: تب نوبت سقفی قرارداد (بدون صف چنداتاقه). */
+export const V2_DAY_BRIDGE_ENABLED = true;
+
+/**
+ * موج ۷ اسکلت؛ موج ۸ — نوشتن پذیرش/reorder/assign wired است.
+ * true = نقش ops در سوئیچر؛ بنر «اسکلت کامل نیست» فقط وقتی writable خاموش باشد.
+ */
+export const V3_OPS_SKELETON = true;
+
+/** موج ۸ — APIهای نوشتنی ops (checkin-new / reorder / assign) فعال‌اند. */
+export const V3_OPS_WRITABLE = true;
 
 /** نقش‌های دامنهٔ v1 که در سوئیچر دیده می‌شوند. */
 export const V1_ROLES: WorkspaceRole[] = ["owner", "specialist", "admin", "supervisor", "platform"];
@@ -161,7 +171,7 @@ export const ROLES: { id: WorkspaceRole; label: string; description: string; pag
   { id: "owner", label: "سلامتجو", description: "داشبورد شخصی، پرسشنامه پیش‌پذیرش، مسیر درمان و گزارش من", page: "dashboard" },
   { id: "patient", label: "همراه سلامتجو", description: "پیگیری پرونده‌های دیگران فقط در محدوده اجازه سلامتجو", page: "dashboard" },
   { id: "reception", label: "پذیرش و هماهنگی", description: "پذیرش، صف‌ها و جریان زنده سلامتجویان", page: "dashboard" },
-  { id: "specialist", label: "پزشک متخصص", description: "فهرست بیماران، فرم بالینی و گزارش قالبی", page: "dashboard" },
+  { id: "specialist", label: "پزشک متخصص", description: "فهرست بیماران، تکمیل فرم بالینی منتشرشده و گزارش قالبی", page: "dashboard" },
   { id: "paraclinic", label: "کارشناس پاراکلینیک", description: "صف بخش تشخیصی و نتایج آزمایش", page: "dashboard" },
   { id: "admin", label: "ادمین و راهبر کلینیک", description: "قراردادهای سازمانی، قیف ثبت‌نام، نوبت‌دهی سقفی و تنظیمات", page: "contracts" },
   { id: "platform", label: "ادمین کل", description: "نظارت سیستمی، کاربران، ضدتقلب، سلامت فنی و تنظیمات پایه", page: "platform-dashboard" },
@@ -170,15 +180,23 @@ export const ROLES: { id: WorkspaceRole; label: string; description: string; pag
 
 function filterPagesForV1(pages: AppPage[]): AppPage[] {
   if (!V1_PRODUCT_SURFACE) return pages;
-  return pages.filter((p) => !NON_V1_PAGES.includes(p));
+  return pages.filter((p) => {
+    if (V2_DAY_BRIDGE_ENABLED && p === "contract-schedule") return true;
+    // موج ۸ — صفحات ops وقتی اسکلت/نوشتنی روشن است از فیلتر v1 خارج می‌شوند
+    if ((V3_OPS_SKELETON || V3_OPS_WRITABLE) && OPS_PAGES.includes(p)) return true;
+    return !NON_V1_PAGES.includes(p);
+  });
 }
 
 /** Roles shown in the switcher; companion + ops staff roles hidden while feature gates are off. */
 export function selectableRoles(): typeof ROLES {
   return ROLES.filter((r) => {
-    if (V1_PRODUCT_SURFACE && !V1_ROLES.includes(r.id)) return false;
+    // اسکلت V3: reception/paraclinic فقط وقتی فلگ روشن است
+    if (OPS_ROLES_HIDDEN_FROM_SWITCHER.includes(r.id)) {
+      return V3_OPS_SKELETON;
+    }
+    if (V1_PRODUCT_SURFACE && !V1_ROLES.includes(r.id) && r.id !== "patient") return false;
     if (!COMPANION_FEATURE_ENABLED && r.id === "patient") return false;
-    if (OPS_ROLES_HIDDEN_FROM_SWITCHER.includes(r.id)) return false;
     return true;
   });
 }
@@ -315,6 +333,8 @@ export const ROLE_NAV: Record<WorkspaceRole, RoleNav> = {
     home: "dashboard",
     groups: [
       { title: "نمای کلی", pages: ["dashboard", "contracts", "patients", "records"] },
+      // موج ۸ — پذیرش روز با JWT Admin/Platform
+      { title: "پذیرش و جریان", pages: ["admission", "flow", "queues", "alerts"] },
       {
         title: "پیکربندی کلینیک",
         pages: ["clinic-settings", "rooms", "rule-library", "clinic-users", "forms", "report-templates"],
@@ -323,6 +343,8 @@ export const ROLE_NAV: Record<WorkspaceRole, RoleNav> = {
     mobile: [
       "dashboard",
       "contracts",
+      "admission",
+      "queues",
       "clinic-settings",
       "rooms",
       "rule-library",
@@ -335,6 +357,10 @@ export const ROLE_NAV: Record<WorkspaceRole, RoleNav> = {
       contracts: "قرارداد",
       "contract-packages": "بسته‌ها و قوانین قرارداد",
       "contract-funnel": "قیف ثبت‌نام و پیامک گروهی",
+      admission: "پذیرش سلامتجو جدید",
+      flow: "جریان زنده",
+      queues: "مدیریت صف‌ها",
+      alerts: "اعلان‌ها",
       "clinic-settings": "تنظیمات بیمارستان",
       rooms: "ایستگاه‌ها و اتاق‌ها",
       "rule-library": "کتابخانه مسیر سلامتی",
@@ -349,6 +375,10 @@ export const ROLE_NAV: Record<WorkspaceRole, RoleNav> = {
       contracts: "قرارداد",
       "contract-packages": "بسته‌ها",
       "contract-funnel": "قیف و پیامک",
+      admission: "پذیرش",
+      flow: "جریان",
+      queues: "صف‌ها",
+      alerts: "اعلان",
       "clinic-settings": "بیمارستان",
       rooms: "ایستگاه‌ها",
       "rule-library": "مسیرها",
@@ -361,10 +391,21 @@ export const ROLE_NAV: Record<WorkspaceRole, RoleNav> = {
     groups: [
       { title: "نمای پلتفرم", pages: ["platform-dashboard"] },
       { title: "کاربران و نظارت", pages: ["platform-users", "platform-fraud"] },
+      // موج ۸ — پذیرش روز با JWT Platform (هم‌تراز Admin)
+      { title: "پذیرش و جریان", pages: ["admission", "flow", "queues", "alerts"] },
       { title: "فنی و پیکربندی", pages: ["platform-health", "platform-settings", "clinic-settings", "rooms", "platform-integrations", "platform-audit"] },
       { title: "پرونده‌ها", pages: ["patients", "records"] },
     ],
-    mobile: ["platform-dashboard", "platform-users", "platform-fraud", "clinic-settings", "rooms", "platform-settings"],
+    mobile: [
+      "platform-dashboard",
+      "platform-users",
+      "platform-fraud",
+      "admission",
+      "queues",
+      "clinic-settings",
+      "rooms",
+      "platform-settings",
+    ],
     labels: {
       "platform-dashboard": "داشبورد پلتفرم",
       "platform-users": "مدیریت کاربران",
@@ -372,6 +413,10 @@ export const ROLE_NAV: Record<WorkspaceRole, RoleNav> = {
       "platform-health": "سلامت فنی",
       "platform-settings": "تنظیمات پایه",
       "clinic-settings": "تنظیمات بیمارستان",
+      admission: "پذیرش سلامتجو جدید",
+      flow: "جریان زنده",
+      queues: "مدیریت صف‌ها",
+      alerts: "اعلان‌ها",
       rooms: "ایستگاه‌ها و اتاق‌ها",
       "platform-integrations": "یکپارچه‌سازی",
       "platform-audit": "ممیزی",
@@ -382,6 +427,8 @@ export const ROLE_NAV: Record<WorkspaceRole, RoleNav> = {
       "platform-dashboard": "پلتفرم",
       "platform-users": "کاربران",
       "platform-fraud": "ضدتقلب",
+      admission: "پذیرش",
+      queues: "صف‌ها",
       "clinic-settings": "بیمارستان",
       rooms: "ایستگاه‌ها",
       "platform-settings": "تنظیمات",

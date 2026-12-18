@@ -1,7 +1,7 @@
 /*
  File: backend/src/Nabz.Infrastructure/Integrations/HisValueMapResolver.cs
- Description: مپینگ عمومی HIS — gender / marital_status / job_category / department
- Parent Dependencies: IHisExternalValueMapRepository, MaritalStatusNormalizer
+ Description: مپینگ عمومی HIS — کلید ExternalValue کانونیکال (ارقام/حروف فارسی‌عربی)
+ Parent Dependencies: IHisExternalValueMapRepository, PersianTextNormalizer, MaritalStatusNormalizer
  */
 
 using Nabz.Application.Identity;
@@ -17,15 +17,16 @@ public sealed class HisValueMapResolver(IHisExternalValueMapRepository maps) : I
     public async Task<string?> ResolveNabzAsync(
         Guid clinicId, string domainKey, string? rawExternalValue, CancellationToken ct = default)
     {
-        var trimmed = (rawExternalValue ?? "").Trim();
-        if (trimmed.Length == 0) return null;
+        // کلید مپ فقط کانونیکال — خام نمایشی در staging جدا می‌ماند
+        var canonical = PersianTextNormalizer.NormalizeForHisMapKey(rawExternalValue);
+        if (canonical.Length == 0) return null;
 
         var key = domainKey.Trim().ToLowerInvariant();
-        var mapped = await maps.FindAsync(clinicId, key, trimmed, ct);
+        var mapped = await maps.FindAsync(clinicId, key, canonical, ct);
         if (mapped is not null && !string.IsNullOrWhiteSpace(mapped.NabzValue))
             return mapped.NabzValue.Trim();
 
-        var synonym = TryBuiltinSynonym(key, trimmed);
+        var synonym = TryBuiltinSynonym(key, canonical);
         if (synonym is null) return null;
 
         // یادگیری خودکار مترادف شناخته‌شده برای دفعات بعد
@@ -35,7 +36,7 @@ public sealed class HisValueMapResolver(IHisExternalValueMapRepository maps) : I
             {
                 ClinicId = clinicId,
                 DomainKey = key,
-                ExternalValue = trimmed,
+                ExternalValue = canonical,
                 NabzValue = synonym
             }, ct);
         }
@@ -63,8 +64,9 @@ public sealed class HisValueMapResolver(IHisExternalValueMapRepository maps) : I
 
     private static string NormalizeGender(string raw)
     {
-        var g = raw.Trim();
-        if (g.Contains("زن", StringComparison.Ordinal) || g.Contains("مونث", StringComparison.Ordinal)
+        var g = PersianTextNormalizer.NormalizeForHisMapKey(raw);
+        // HIS واقعی: Sex bit 0=زن، 1=مرد؛ "2" سازگاری قدیمی
+        if (g == "0" || g.Contains("زن", StringComparison.Ordinal) || g.Contains("مونث", StringComparison.Ordinal)
             || g.Contains("خانم", StringComparison.Ordinal) || g.Equals("f", StringComparison.OrdinalIgnoreCase)
             || g.Equals("female", StringComparison.OrdinalIgnoreCase) || g == "2")
             return "زن";
@@ -78,7 +80,7 @@ public sealed class HisValueMapResolver(IHisExternalValueMapRepository maps) : I
 
     private static string? MatchJobCategory(string raw)
     {
-        var t = raw.Trim();
+        var t = PersianTextNormalizer.NormalizePersianLetters(raw.Trim());
         foreach (var c in NabzJobCategories.Canonical)
         {
             if (string.Equals(c, t, StringComparison.OrdinalIgnoreCase)) return c;

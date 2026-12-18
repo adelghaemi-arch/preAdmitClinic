@@ -174,7 +174,8 @@ mkdir -p persist/uploads persist/news-data
 
 | کلید | نقش |
 |------|-----|
-| `ConnectionStrings__NabzClinic` | MSSQL روی هاست |
+| `ConnectionStrings__NabzClinic` | MSSQL روی هاست (DB نفس) |
+| `ConnectionStrings__HisHospital` | اختیاری؛ MSSQL بیمارستان فقط‌خواندنی (`ApplicationIntent=ReadOnly`). خالی = seed داخلی؛ **هیچ نوشتنی روی Tdp** |
 | `Auth__FixedOtp` | اگر پر باشد → همان کد برای لاگین؛ **بدون درگاه پیامک** |
 | `Kavenegar__ApiKey` / `OtpTemplate` / `InviteTemplate` | fallback وقتی `Clinic.SmsProvider=Kavenegar` یا None ولی env پر باشد |
 | `FrontendUrls__My` / `FrontendUrls__News` | Origin(های) فرانت همین هاست برای CORS (`WithOrigins`)؛ چند تا با کاما؛ اولین `My` = پایهٔ invite_url |

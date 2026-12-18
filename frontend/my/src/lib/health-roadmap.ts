@@ -1,6 +1,6 @@
 /*
  File: frontend/my/src/lib/health-roadmap.ts
- Description: نقشه راه ۶مرحله‌ای؛ desc پیش‌پذیرش وابسته به وجود پرتره
+ Description: نقشه راه ۶مرحله‌ای؛ نوبت، نوبت‌گذشته، راهنمای پذیرش روز
  Parent Dependencies: types/clinic, pathway-stations, persian
  */
 
@@ -37,6 +37,14 @@ export interface ActiveContractMembership {
 export interface RoadmapPathwayCatalog {
   pathways: PathwayDto[];
   rooms: Pick<RoomDto, "code" | "name">[];
+}
+
+export interface RoadmapOptions {
+  catalog?: RoadmapPathwayCatalog | null;
+  /** تلفن هماهنگی بیمارستان برای نوبت‌گذشته */
+  coordinationPhone?: string | null;
+  /** امروز محلی YYYY-MM-DD برای تشخیص نوبت‌گذشته */
+  todayIso?: string;
 }
 
 /** Finds an active corporate contract that includes this national ID. */
@@ -112,23 +120,58 @@ function uniqueNames(names: string[]): string[] {
 function visitStageDesc(clinicNames: string[]): string {
   if (!clinicNames.length) return "انجام آزمایش، نوار قلب و ویزیت متخصصین طبق مسیر سلامتی شما";
   if (clinicNames.length <= 4) return clinicNames.join("، ");
-  // لیست بلند: چند تای اول + تعداد باقی‌مانده
   const head = clinicNames.slice(0, 3).join("، ");
   return `${head} و ${toFaDigits(clinicNames.length - 3)} ایستگاه دیگر`;
+}
+
+function todayIsoLocal(override?: string): string {
+  if (override?.trim()) return override.trim().slice(0, 10);
+  const d = new Date();
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, "0");
+  const day = String(d.getDate()).padStart(2, "0");
+  return `${y}-${m}-${day}`;
+}
+
+/** نوبت تاریخ‌دار که هنوز پذیرش روز نشده و تاریخش گذشته است. */
+export function isAppointmentOverdue(
+  contractMember: ContractMember | null | undefined,
+  todayIso?: string
+): boolean {
+  if (!contractMember) return false;
+  if (contractMember.appointmentStatus === "checked_in" || contractMember.appointmentStatus === "seen")
+    return false;
+  const raw = (contractMember.scheduledDate || "").trim().slice(0, 10);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(raw)) return false;
+  return raw < todayIsoLocal(todayIso);
+}
+
+function overdueNote(phone?: string | null): string {
+  const base = "نوبت شما گذشته و پذیرش نشدید. با هماهنگی بیمارستان مراجعه کنید.";
+  const p = (phone ?? "").trim();
+  return p ? `${base} شماره هماهنگی: ${toFaDigits(p)}` : base;
 }
 
 /** Shared 6-stage health roadmap used by patient cartable and mobile profile. */
 export function buildHealthRoadmap(
   patient: PatientFullDto,
   contractMember?: ContractMember | null,
-  catalog?: RoadmapPathwayCatalog | null
+  catalogOrOptions?: RoadmapPathwayCatalog | RoadmapOptions | null
 ): HealthRoadmapStage[] {
+  // سازگاری با فراخوانی قدیمی (آرگومان سوم = catalog)
+  const options: RoadmapOptions =
+    catalogOrOptions && "pathways" in catalogOrOptions
+      ? { catalog: catalogOrOptions }
+      : (catalogOrOptions as RoadmapOptions | null | undefined) ?? {};
+  const catalog = options.catalog ?? null;
+
   const preAdmissionDone = patient.intakeCompleted;
-  // عکس قبلاً ثبت شده → دیگر «شروع با عکس» نگوییم
   const hasPortrait = Boolean(patient.hasPortrait || patient.photoDataUrl);
   const scheduled = contractMember
     ? contractMember.appointmentStatus !== "unscheduled"
     : patient.stations.some((s) => ["waiting", "checked_in", "in_progress"].includes(s.status));
+  const overdue = isAppointmentOverdue(contractMember, options.todayIso);
+  const hasDayStations = patient.stations.length > 0;
   const { total, passed, done, allDone, visiting } = stationProgress(patient);
   const analysisDone = patient.paraclinicResults.length > 0 && patient.clinicalNotes.length > 0;
   const monitorDone = analysisDone && allDone;
@@ -144,6 +187,58 @@ export function buildHealthRoadmap(
     : hasPortrait
       ? "ادامه پیش‌پذیرش"
       : "شروع پیش‌پذیرش";
+
+  let queueNote: string;
+  let queueCta: string;
+  let queueState: HealthRoadmapStageState;
+  if (!preAdmissionDone) {
+    queueNote = "پس از تکمیل پیش‌پذیرش، نوبت از سقف روزانه قرارداد تعیین می‌شود.";
+    queueCta = "پس از پیش‌پذیرش";
+    queueState = "locked";
+  } else if (overdue) {
+    queueNote = overdueNote(options.coordinationPhone);
+    queueCta = "تماس با هماهنگی";
+    queueState = "active";
+  } else if (scheduled && contractMember?.scheduledLabel) {
+    queueNote = `نوبت شما: ${contractMember.scheduledLabel}`;
+    queueCta = "مشاهده نوبت من";
+    queueState = "done";
+  } else if (scheduled) {
+    queueNote = "نوبت مراجعه برای شما ثبت شده است.";
+    queueCta = "مشاهده نوبت من";
+    queueState = "done";
+  } else {
+    queueNote =
+      "پیش‌پذیرش ثبت شد؛ اگر سقف روزانه آزاد باشد نوبت خودکار می‌شود، وگرنه در انتظار فراخوان کلینیک می‌مانید.";
+    queueCta = "در انتظار فراخوان کلینیک";
+    queueState = "active";
+  }
+
+  let visitNote: string;
+  let visitCta: string;
+  let visitState: HealthRoadmapStageState;
+  if (overdue) {
+    visitNote = "تا هماهنگی بیمارستان، مراجعه روز فعال نیست.";
+    visitCta = "پس از هماهنگی";
+    visitState = "locked";
+  } else if (!scheduled) {
+    visitNote = clinicNames.length
+      ? `پس از تعیین نوبت: ${visitStageDesc(clinicNames)}`
+      : "پس از تعیین نوبت، مسیر کلینیک‌ها فعال می‌شود.";
+    visitCta = "پس از نوبت‌دهی";
+    visitState = "locked";
+  } else if (!hasDayStations) {
+    visitNote =
+      "روز مراجعه به پذیرش بروید و بگویید آمده‌اید. پس از تأیید پذیرش، ترتیب فراخوانی کلینیک‌ها و اتاق‌ها اینجا دیده می‌شود.";
+    visitCta = "راهنمای مراجعه به پذیرش";
+    visitState = "active";
+  } else {
+    visitNote = clinicNames.length
+      ? `${toFaDigits(passed)} از ${toFaDigits(Math.max(total, clinicNames.length))} ایستگاه — ترتیب فراخوانی را پذیرش تنظیم می‌کند.`
+      : `${toFaDigits(passed)} از ${toFaDigits(total)} ایستگاه انجام شده است.`;
+    visitCta = done > 0 || visiting ? "ادامه مسیر درمان" : "مسیر امروز من";
+    visitState = allDone ? "done" : "active";
+  }
 
   const stages: HealthRoadmapStage[] = [
     {
@@ -164,26 +259,20 @@ export function buildHealthRoadmap(
       id: "queue",
       n: "۲",
       title: "نوبت‌دهی",
-      desc: "تعیین روز و ساعت مراجعه بر اساس سقف روزانه قرارداد",
-      note:
-        scheduled && contractMember?.scheduledLabel
-          ? `نوبت شما: ${contractMember.scheduledLabel}`
-          : "پس از پیش‌پذیرش، نوبت شما تعیین می‌شود.",
-      cta: scheduled ? "مشاهده نوبت من" : "در انتظار فراخوان کلینیک",
-      state: preAdmissionDone ? (scheduled ? "done" : "active") : "locked",
+      desc: "تعیین روز مراجعه بر اساس سقف روزانه قرارداد",
+      note: queueNote,
+      cta: queueCta,
+      state: queueState,
       page: "dashboard",
     },
     {
       id: "visit",
       n: "۳",
       title: "مراجعه به کلینیک‌ها",
-      // نام‌ها از پلن مسیر سلامتی همین سلامتجو (itinerary / صف / کاتالوگ)
       desc: visitStageDesc(clinicNames),
-      note: clinicNames.length
-        ? `${toFaDigits(passed)} از ${toFaDigits(Math.max(total, clinicNames.length))} ایستگاه انجام شده است.`
-        : `${toFaDigits(passed)} از ${toFaDigits(total)} ایستگاه انجام شده است.`,
-      cta: done > 0 || visiting ? "ادامه مسیر درمان" : "مسیر امروز من",
-      state: scheduled ? (allDone ? "done" : "active") : "locked",
+      note: visitNote,
+      cta: visitCta,
+      state: visitState,
       page: "dashboard",
     },
     {
@@ -226,7 +315,6 @@ export function buildHealthRoadmap(
     },
   ];
 
-  // Single "you are here" focus: keep the first active, demote later actives to locked for spine UX
   const focusIdx = stages.findIndex((s) => s.state === "active");
   if (focusIdx < 0) return stages;
   return stages.map((s, i) => (i > focusIdx && s.state === "active" ? { ...s, state: "locked" as const } : s));
@@ -263,13 +351,11 @@ export function roadmapProgress(
       score += w;
       continue;
     }
-    // فقط مرحلهٔ جاری سهم جزئی می‌گیرد (پیش‌پذیرش از٪ فرم)
     if (s.state === "active" && partialFrac > 0) {
       score += w * partialFrac;
     }
   }
   let pct = Math.round(score);
-  // اگر داده‌ای پر شده، صفر مطلق نشان نده
   if (partialFrac > 0 && pct < 1) pct = 1;
   return { done, total, pct: Math.min(100, pct) };
 }
@@ -283,7 +369,6 @@ export function preAdmitPartialPct(
   const fromPatient = Number(patient.formProgressPct ?? 0);
   const formPct = Math.min(100, Math.max(0, fromPatient > 0 ? fromPatient : formProgressPctFallback));
   if (formPct > 0) return formPct;
-  // فقط عکس ثبت شده — سهم کوچک تا صفر نماند
   if (patient.hasPortrait || patient.photoDataUrl) return 8;
   return 0;
 }

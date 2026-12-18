@@ -321,6 +321,9 @@ ASPNETCORE_URLS=http://+:$apiContainerPort
 # نام connection string با appsettings یکسان است: NabzClinic
 ConnectionStrings__NabzClinic=$conn
 
+# HIS بیمارستان — فقط خواندنی. خالی = seed. سکرت را فقط در .env زنده بگذارید
+ConnectionStrings__HisHospital=
+
 # اگر پر باشد، همان کد برای لاگین استفاده می‌شود و SMS به کاوه‌نگار نمی‌رود.
 # برای استیجینگ بدون SMS یک کد بگذارید؛ برای prod عمومی واقعی خالی بماند.
 Auth__FixedOtp=

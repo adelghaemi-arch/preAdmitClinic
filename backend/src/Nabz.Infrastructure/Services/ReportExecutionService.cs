@@ -228,8 +228,7 @@ public sealed class ReportExecutionService(
         var formCode = request.Parameters is not null && request.Parameters.TryGetValue("formCode", out var fc)
             ? fc
             : null;
-        var catalog = await forms.ListByClinicWithStructureAsync(clinicId, FormKind.PreAdmit, ct);
-        var published = catalog.Where(f => f.Status == FormPublishStatus.Published).ToList();
+        var published = await forms.ListChannelFormsAsync(clinicId, FormKind.PreAdmit, FormChannel.Active, includeStructure: true, ct);
         if (!string.IsNullOrWhiteSpace(formCode))
             published = published.Where(f => string.Equals(f.Code, formCode, StringComparison.OrdinalIgnoreCase)).ToList();
 

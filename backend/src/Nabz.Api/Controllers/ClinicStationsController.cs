@@ -17,13 +17,14 @@ public sealed class ClinicStationsController(IClinicStationService stations) : C
 {
     public record SetActiveBody(bool IsActive);
 
-    [Authorize(Roles = "Admin,Platform,Specialist")]
+    [Authorize(Roles = "Admin,Platform,Specialist,Reception")]
     [HttpGet]
     public async Task<IActionResult> List([FromQuery] bool activeOnly = false, CancellationToken ct = default)
     {
-        // پزشک فقط ایستگاه‌های فعال را برای «افزودن فوری» می‌بیند
+        // پزشک/پذیرش فقط ایستگاه‌های فعال را برای عملیات روز می‌بینند
         var onlyActive = activeOnly
-            || (User.IsInRole("Specialist") && !User.IsInRole("Admin") && !User.IsInRole("Platform"));
+            || ((User.IsInRole("Specialist") || User.IsInRole("Reception"))
+                && !User.IsInRole("Admin") && !User.IsInRole("Platform"));
         return Ok(await stations.ListCurrentAsync(onlyActive, ct));
     }
 

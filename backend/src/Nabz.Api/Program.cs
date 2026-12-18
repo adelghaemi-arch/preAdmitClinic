@@ -6,6 +6,8 @@
 
 using System.Text.Encodings.Web;
 using System.Text.Json.Serialization;
+using Hangfire;
+using Hangfire.SqlServer;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.EntityFrameworkCore;
 using Nabz.Api.Auth;
@@ -16,6 +18,7 @@ using Nabz.Application.Options;
 using Nabz.Application.Time;
 using Nabz.Database.EF.Sql;
 using Nabz.Infrastructure;
+using Nabz.Infrastructure.Jobs;
 
 var builder = WebApplication.CreateBuilder(args);
 
@@ -43,10 +46,13 @@ foreach (var o in FrontendUrlsOptions.ParseOrigins(builder.Configuration["Fronte
 foreach (var o in FrontendUrlsOptions.ParseOrigins(builder.Configuration["FrontendUrls:News"]))
     frontendOrigins.Add(o);
 // Vite لوکال فقط در Development تا WithOrigins روی سرور شل نشود
+// پورت‌های جایگزین: 5173 گاهی در Windows excluded range است
 if (builder.Environment.IsDevelopment())
 {
     frontendOrigins.Add("http://localhost:5173");
     frontendOrigins.Add("http://127.0.0.1:5173");
+    frontendOrigins.Add("http://localhost:5600");
+    frontendOrigins.Add("http://127.0.0.1:5600");
 }
 
 builder.Services.AddCors(o => o.AddDefaultPolicy(p =>
@@ -70,6 +76,26 @@ builder.Services.AddNabzDatabase(cs);
 builder.Services.AddNabzInfrastructure(builder.Configuration);
 builder.Services.AddScoped<IAppDataSeeder, AppDataSeeder>();
 
+builder.Services.AddHangfire(config => config
+    .SetDataCompatibilityLevel(CompatibilityLevel.Version_180)
+    .UseSimpleAssemblyNameTypeSerializer()
+    .UseRecommendedSerializerSettings()
+    .UseSqlServerStorage(cs, new SqlServerStorageOptions
+    {
+        SchemaName = "Hangfire",
+        PrepareSchemaIfNecessary = true,
+        CommandBatchMaxTimeout = TimeSpan.FromMinutes(5),
+        SlidingInvisibilityTimeout = TimeSpan.FromMinutes(5),
+        QueuePollInterval = TimeSpan.Zero,
+        UseRecommendedIsolationLevel = true,
+        DisableGlobalLocks = true
+    }));
+builder.Services.AddHangfireServer(o =>
+{
+    o.WorkerCount = Math.Max(1, Environment.ProcessorCount / 2);
+    o.Queues = ["default"];
+});
+
 var app = builder.Build();
 
 using (var scope = app.Services.CreateScope())
@@ -81,7 +107,20 @@ using (var scope = app.Services.CreateScope())
 }
 
 if (app.Environment.IsDevelopment())
+{
     app.MapOpenApi();
+    app.UseHangfireDashboard("/hangfire");
+}
+
+// catch-up بی‌صدا هر ۵ دقیقه — جدول خالی/کهنه بعد از migration
+RecurringJob.AddOrUpdate<ChartReadModelJobs>(
+    "chart-read-model-catchup",
+    j => j.CatchUpAsync(CancellationToken.None),
+    "*/5 * * * *");
+RecurringJob.AddOrUpdate<ChartReadModelJobs>(
+    "clinical-summary-read-model-catchup",
+    j => j.CatchUpClinicalSummariesAsync(CancellationToken.None),
+    "*/5 * * * *");
 
 app.UseCors();
 // Early: deny-set + محدودیت OTP بر اساس IP — قبل از Auth تا DB داغ نشود

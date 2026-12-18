@@ -130,9 +130,26 @@ export function resolveFormForPatient(
       if (ageMin != null && ageNum < ageMin) return false;
       if (ageMax != null && ageNum > ageMax) return false;
       return true;
-    })
-    .sort((a, b) => a.sortOrder - b.sortOrder || b.version - a.version);
-  return published[0] ?? null;
+    });
+
+  // چند نسخه با یک code ممکن است در snapshot باشد؛ Active کانال اولویت دارد
+  const byCode = new Map<string, FormDefinition>();
+  for (const f of published) {
+    const existing = byCode.get(f.code);
+    if (!existing) {
+      byCode.set(f.code, f);
+      continue;
+    }
+    const fActive = Boolean(f.isActive);
+    const eActive = Boolean(existing.isActive);
+    if (fActive && !eActive) byCode.set(f.code, f);
+    else if (fActive === eActive && f.version > existing.version) byCode.set(f.code, f);
+  }
+
+  const candidates = [...byCode.values()].sort(
+    (a, b) => a.sortOrder - b.sortOrder || b.version - a.version
+  );
+  return candidates[0] ?? null;
 }
 
 export function evalVisibilityRule(rule: FormVisibilityRule, ctx: AudienceContext): boolean {

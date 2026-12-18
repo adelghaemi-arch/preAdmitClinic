@@ -57,10 +57,20 @@ public sealed class UcAdm09_14_FormAdminTests
     {
         var h = new ServiceHarness();
         var clinicId = h.SeedClinic();
-        var (formId, itemId, _) = h.SeedPublishedForm(clinicId);
         var forms = h.CreateFormService();
+        var summary = await forms.UpsertFormAsync(clinicId, null, "REORD", "ترتیب", null, "{}");
+        var sectionId = Guid.NewGuid();
+        await forms.UpsertStructureAsync(summary.Id,
+        [
+            new FormSectionUpsert(sectionId, "S1", "بخش", 1, null)
+        ],
+        [
+            new FormItemUpsert(null, "S1", "I1", "سوال", "text", false, 1, null, null, null, "{}")
+        ]);
+        var form = h.Store.Forms.Single(f => f.Id == summary.Id);
+        var itemId = form.Items.Single().Id;
 
-        await forms.ReorderItemsAsync(formId, [(itemId, 99)]);
+        await forms.ReorderItemsAsync(summary.Id, [(itemId, 99)]);
 
         var item = h.Store.FormItems.Single(i => i.Id == itemId);
         Assert.Equal(99, item.SortOrder);

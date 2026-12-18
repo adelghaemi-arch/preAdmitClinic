@@ -1,6 +1,6 @@
 /*
  File: backend/tests/Nabz.Infrastructure.Tests/UseCases/Specialist/UcSpc07_13_ClinicalFormsTests.cs
- Description: UC-SPC-07..13 فرم بالینی + ضدتداخل intake با Kind=Clinical
+ Description: UC-SPC-09..13 تکمیل بالینی + منع طراحی پزشک؛ UC-ADM-27 طراحی کلینیک
  Parent Dependencies: ServiceHarness, ClinicalFormService
  */
 
@@ -15,21 +15,17 @@ public sealed class UcSpc07_13_ClinicalFormsTests
 {
     [Fact]
     [Trait("UC", "UC-SPC-07")]
-    public async Task UC_SPC_07_Specialist_CreatesOwnClinicalForm()
+    public async Task UC_SPC_07_Retired_Specialist_CannotCreateClinicalForm()
     {
         var h = new ServiceHarness();
         var clinicId = h.SeedClinic();
         var specialistId = Guid.NewGuid();
         var svc = h.CreateClinicalFormService();
 
-        var created = await svc.UpsertDefinitionAsync(
-            clinicId, specialistId, asClinicAdmin: false,
-            null, "spc_cardio_v1", "شرح‌حال قلب", null, """{"gender":"همه"}""", 10);
-
-        Assert.Equal("Draft", created.Status);
-        Assert.Equal("Specialist", created.OwnerScope);
-        Assert.Equal(specialistId, created.OwnerUserId);
-        Assert.Equal(FormKind.Clinical, h.Store.Forms.Single(f => f.Id == created.Id).Kind);
+        await Assert.ThrowsAsync<UnauthorizedAccessException>(() =>
+            svc.UpsertDefinitionAsync(
+                clinicId, specialistId, asClinicAdmin: false,
+                null, "spc_cardio_v1", "شرح‌حال قلب", null, """{"gender":"همه"}""", 10));
     }
 
     [Fact]
@@ -51,17 +47,18 @@ public sealed class UcSpc07_13_ClinicalFormsTests
 
     [Fact]
     [Trait("UC", "UC-SPC-08")]
-    public async Task UC_SPC_08_Publish_OwnForm()
+    public async Task UC_SPC_08_Retired_Specialist_CannotPublish()
     {
         var h = new ServiceHarness();
         var clinicId = h.SeedClinic();
+        var adminId = Guid.NewGuid();
         var specialistId = Guid.NewGuid();
         var svc = h.CreateClinicalFormService();
         var created = await svc.UpsertDefinitionAsync(
-            clinicId, specialistId, false, null, "spc_a", "فرم الف", null, "{}", null);
-        await svc.PublishAsync(created.Id, specialistId, false);
+            clinicId, adminId, true, null, "spc_a", "فرم الف", null, "{}", null);
 
-        Assert.Equal(FormPublishStatus.Published, h.Store.Forms.Single(f => f.Id == created.Id).Status);
+        await Assert.ThrowsAsync<UnauthorizedAccessException>(() =>
+            svc.PublishAsync(created.Id, specialistId, asClinicAdmin: false));
     }
 
     [Fact]
@@ -72,7 +69,7 @@ public sealed class UcSpc07_13_ClinicalFormsTests
         var clinicId = h.SeedClinic();
         var (patient, _) = h.SeedPatient(clinicId);
         var specialistId = Guid.NewGuid();
-        var (formId, itemCode) = await SeedPublishedClinicalAsync(h, clinicId, specialistId);
+        var (formId, itemCode) = await SeedPublishedClinicalAsync(h, clinicId);
         var svc = h.CreateClinicalFormService();
         var visit = await svc.EnsureOpenVisitAsync(clinicId, patient.Id, specialistId);
 
@@ -92,21 +89,22 @@ public sealed class UcSpc07_13_ClinicalFormsTests
         var clinicId = h.SeedClinic();
         var (patient, _) = h.SeedPatient(clinicId);
         var specialistId = Guid.NewGuid();
+        var adminId = Guid.NewGuid();
         var svc = h.CreateClinicalFormService();
 
-        var formA = await svc.UpsertDefinitionAsync(clinicId, specialistId, false, null, "f_a", "A", null, "{}", null);
-        await svc.UpsertStructureAsync(formA.Id, specialistId, false,
+        var formA = await svc.UpsertDefinitionAsync(clinicId, adminId, true, null, "f_a", "A", null, "{}", null);
+        await svc.UpsertStructureAsync(formA.Id, adminId, true,
             [new FormSectionUpsert(null, "S1", "بخش", 1, null)],
             [new FormItemUpsert(null, "S1", "BP_SYS", "فشار سیستول", "number", false, 1, null, null, null,
                 """{"loinc":"8480-6"}""")]);
-        await svc.PublishAsync(formA.Id, specialistId, false);
+        await svc.PublishAsync(formA.Id, adminId, true);
 
-        var formB = await svc.UpsertDefinitionAsync(clinicId, specialistId, false, null, "f_b", "B", null, "{}", null);
-        await svc.UpsertStructureAsync(formB.Id, specialistId, false,
+        var formB = await svc.UpsertDefinitionAsync(clinicId, adminId, true, null, "f_b", "B", null, "{}", null);
+        await svc.UpsertStructureAsync(formB.Id, adminId, true,
             [new FormSectionUpsert(null, "S1", "بخش", 1, null)],
             [new FormItemUpsert(null, "S1", "SYS2", "سیستول ۲", "number", false, 1, null, null, null,
                 """{"loinc":"8480-6"}""")]);
-        await svc.PublishAsync(formB.Id, specialistId, false);
+        await svc.PublishAsync(formB.Id, adminId, true);
 
         var visit = await svc.EnsureOpenVisitAsync(clinicId, patient.Id, specialistId);
         await svc.SaveResponseAsync(patient.Id, formA.Id, visit.Id, specialistId, FormResponseStatus.Draft,
@@ -118,26 +116,65 @@ public sealed class UcSpc07_13_ClinicalFormsTests
 
     [Fact]
     [Trait("UC", "UC-SPC-11")]
+    public async Task UC_SPC_11_Personnel_DoesNotPrefillSharedRecordGuid()
+    {
+        var h = new ServiceHarness();
+        var clinicId = h.SeedClinic();
+        var (patient, _) = h.SeedPatient(clinicId);
+        var specialistId = Guid.NewGuid();
+        var adminId = Guid.NewGuid();
+        var svc = h.CreateClinicalFormService();
+
+        // coding مشترک قدیمی (umls یکسان) — شناسه پرونده نباید روی شماره پرسنلی بنشیند
+        const string sharedUmls = """{"umls":["C1301944"],"snomed":["422549004"]}""";
+        const string personnelCoding = """{"umls":["C1301944"],"snomed":["398724002"],"aiTags":["personnelCode"]}""";
+
+        var form = await svc.UpsertDefinitionAsync(clinicId, adminId, true, null, "f_pers", "پرسنلی", null, "{}", null);
+        await svc.UpsertStructureAsync(form.Id, adminId, true,
+            [new FormSectionUpsert(null, "S1", "دموگرافیک", 1, null)],
+            [
+                new FormItemUpsert(null, "S1", "VH_recordId", "شناسه پرونده", "text", false, 1, null, null, null, sharedUmls),
+                new FormItemUpsert(null, "S1", "VH_personnel", "شماره پرسنلی", "text", false, 2, null, null, null, personnelCoding),
+            ]);
+        await svc.PublishAsync(form.Id, adminId, true);
+
+        var visit = await svc.EnsureOpenVisitAsync(clinicId, patient.Id, specialistId);
+        await svc.SaveResponseAsync(patient.Id, form.Id, visit.Id, specialistId, FormResponseStatus.Draft,
+            [new FormAnswerInput("VH_recordId", null, patient.Id.ToString(), null, false)]);
+
+        var hydrate = await svc.HydrateAsync(form.Id, patient.Id, visit.Id, specialistId);
+        Assert.DoesNotContain(
+            hydrate.PrefillAnswers,
+            a => a.ItemCode == "VH_personnel"
+                 && !string.IsNullOrWhiteSpace(a.ValueRaw)
+                 && Guid.TryParse(a.ValueRaw, out _));
+        Assert.Contains(
+            hydrate.PrefillAnswers,
+            a => a.ItemCode == "VH_recordId" && a.ValueRaw == patient.Id.ToString());
+    }
+
+    [Fact]
+    [Trait("UC", "UC-SPC-11")]
     public async Task UC_SPC_11_ClearAnswer_PersistsEmpty_AndBlocksConceptReprefill()
     {
         var h = new ServiceHarness();
         var clinicId = h.SeedClinic();
         var (patient, _) = h.SeedPatient(clinicId);
         var specialistId = Guid.NewGuid();
+        var adminId = Guid.NewGuid();
         var svc = h.CreateClinicalFormService();
 
-        var form = await svc.UpsertDefinitionAsync(clinicId, specialistId, false, null, "f_clear", "Clear", null, "{}", null);
-        await svc.UpsertStructureAsync(form.Id, specialistId, false,
+        var form = await svc.UpsertDefinitionAsync(clinicId, adminId, true, null, "f_clear", "Clear", null, "{}", null);
+        await svc.UpsertStructureAsync(form.Id, adminId, true,
             [new FormSectionUpsert(null, "S1", "بخش", 1, null)],
             [new FormItemUpsert(null, "S1", "FIND_PICK", "یافته اصلی", "select", false, 1, null, null, null,
                 """{"snomed":"404684003"}""")]);
-        await svc.PublishAsync(form.Id, specialistId, false);
+        await svc.PublishAsync(form.Id, adminId, true);
 
         var visit = await svc.EnsureOpenVisitAsync(clinicId, patient.Id, specialistId);
         await svc.SaveResponseAsync(patient.Id, form.Id, visit.Id, specialistId, FormResponseStatus.Draft,
             [new FormAnswerInput("FIND_PICK", null, "Not performed", null, false)]);
 
-        // پاک‌سازی عمدی باید در پاسخ بماند و concept را هم خالی کند
         await svc.SaveResponseAsync(patient.Id, form.Id, visit.Id, specialistId, FormResponseStatus.Draft,
             [new FormAnswerInput("FIND_PICK", null, null, null, false)]);
 
@@ -156,7 +193,7 @@ public sealed class UcSpc07_13_ClinicalFormsTests
         var (patient, _) = h.SeedPatient(clinicId);
         var authorA = Guid.NewGuid();
         var authorB = Guid.NewGuid();
-        var (formId, itemCode) = await SeedPublishedClinicalAsync(h, clinicId, authorA, publishAsClinic: true);
+        var (formId, itemCode) = await SeedPublishedClinicalAsync(h, clinicId);
         var svc = h.CreateClinicalFormService();
         var visit = await svc.EnsureOpenVisitAsync(clinicId, patient.Id, authorA);
 
@@ -178,20 +215,17 @@ public sealed class UcSpc07_13_ClinicalFormsTests
         var h = new ServiceHarness();
         var clinicId = h.SeedClinic();
         var (patient, _) = h.SeedPatient(clinicId);
-        var ownerDoc = Guid.NewGuid();
         var otherDoc = Guid.NewGuid();
-        var (formId, itemCode) = await SeedPublishedClinicalAsync(h, clinicId, ownerDoc);
+        var (formId, itemCode) = await SeedPublishedClinicalAsync(h, clinicId);
         var svc = h.CreateClinicalFormService();
         var visit = await svc.EnsureOpenVisitAsync(clinicId, patient.Id, otherDoc);
 
-        // پزشک دیگر همان قالب را پر می‌کند — پاسخ جدا
         var mine = await svc.SaveResponseAsync(
             patient.Id, formId, visit.Id, otherDoc, FormResponseStatus.Draft,
             [new FormAnswerInput(itemCode, null, "نسخهٔ من", null, false)]);
 
         Assert.Equal(otherDoc, mine.AuthorUserId);
         Assert.Equal(formId, mine.FormId);
-        Assert.DoesNotContain(h.Store.Responses, r => r.AuthorUserId == ownerDoc && r.FormId == formId);
     }
 
     [Fact]
@@ -203,15 +237,16 @@ public sealed class UcSpc07_13_ClinicalFormsTests
         var (patient, _) = h.SeedPatient(clinicId);
         patient.Person.Gender = "مرد";
         var specialistId = Guid.NewGuid();
+        var adminId = Guid.NewGuid();
         var svc = h.CreateClinicalFormService();
 
-        var general = await svc.UpsertDefinitionAsync(clinicId, specialistId, false, null, "g", "عمومی", null,
+        var general = await svc.UpsertDefinitionAsync(clinicId, adminId, true, null, "g", "عمومی", null,
             """{"gender":"همه"}""", 1);
-        await svc.PublishAsync(general.Id, specialistId, false);
+        await svc.PublishAsync(general.Id, adminId, true);
 
-        var male = await svc.UpsertDefinitionAsync(clinicId, specialistId, false, null, "m", "مردانه", null,
+        var male = await svc.UpsertDefinitionAsync(clinicId, adminId, true, null, "m", "مردانه", null,
             """{"gender":"مرد"}""", 50);
-        await svc.PublishAsync(male.Id, specialistId, false);
+        await svc.PublishAsync(male.Id, adminId, true);
 
         var visit = await svc.EnsureOpenVisitAsync(clinicId, patient.Id, specialistId);
         var queue = await svc.GetFormQueueAsync(clinicId, patient.Id, specialistId, visit.Id);
@@ -231,12 +266,12 @@ public sealed class UcSpc07_13_ClinicalFormsTests
         var (patient, owner) = h.SeedPatient(clinicId);
         var (preAdmitId, _, itemCode) = h.SeedPublishedForm(clinicId);
 
-        var specialistId = Guid.NewGuid();
+        var adminId = Guid.NewGuid();
         var clinical = h.CreateClinicalFormService();
         var clinicalForm = await clinical.UpsertDefinitionAsync(
-            clinicId, specialistId, false, null, "clin_block_test", "بالینی", null,
+            clinicId, adminId, true, null, "clin_block_test", "بالینی", null,
             """{"gender":"همه"}""", 0);
-        await clinical.PublishAsync(clinicalForm.Id, specialistId, false);
+        await clinical.PublishAsync(clinicalForm.Id, adminId, true);
 
         var forms = h.CreateFormService();
         var saved = await forms.SaveResponseAsync(
@@ -263,7 +298,7 @@ public sealed class UcSpc07_13_ClinicalFormsTests
     }
 
     [Fact]
-    [Trait("UC", "UC-SPC-07")]
+    [Trait("UC", "UC-ADM-27")]
     public async Task Specialist_CannotMutateClinicScopedClinicalForm()
     {
         var h = new ServiceHarness();
@@ -279,17 +314,18 @@ public sealed class UcSpc07_13_ClinicalFormsTests
     }
 
     private static async Task<(Guid FormId, string ItemCode)> SeedPublishedClinicalAsync(
-        ServiceHarness h, Guid clinicId, Guid ownerUserId, bool publishAsClinic = false)
+        ServiceHarness h, Guid clinicId)
     {
+        var adminId = Guid.NewGuid();
         var svc = h.CreateClinicalFormService();
         var created = await svc.UpsertDefinitionAsync(
-            clinicId, ownerUserId, publishAsClinic, null, $"clin_{Guid.NewGuid():N}"[..8],
+            clinicId, adminId, asClinicAdmin: true, null, $"clin_{Guid.NewGuid():N}"[..8],
             "فرم بالینی تست", null, "{}", null);
         const string itemCode = "CLIN_Q1";
-        await svc.UpsertStructureAsync(created.Id, ownerUserId, publishAsClinic,
+        await svc.UpsertStructureAsync(created.Id, adminId, true,
             [new FormSectionUpsert(null, "S1", "بخش ۱", 1, null)],
             [new FormItemUpsert(null, "S1", itemCode, "سؤال", "text", false, 1, null, null, null, "{}")]);
-        await svc.PublishAsync(created.Id, ownerUserId, publishAsClinic);
+        await svc.PublishAsync(created.Id, adminId, true);
         return (created.Id, itemCode);
     }
 }

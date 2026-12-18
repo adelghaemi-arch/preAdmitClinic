@@ -75,7 +75,11 @@ public static class DeterministicReportBinder
                 rows.Add(row);
             }
         }
-        return new ReportRenderBlockDto(b.Id, b.Type, b.Title, null, rows, null, null, null, null, null);
+        // هدر فارسی از تعریف قالب — FE دیگر Object.keys خام نشان ندهد
+        var columnDtos = cols
+            .Select(c => new ReportRenderColumnDto(c.Key, string.IsNullOrWhiteSpace(c.Header) ? c.Key : c.Header))
+            .ToList();
+        return new ReportRenderBlockDto(b.Id, b.Type, b.Title, null, rows, null, null, null, null, null, null, columnDtos);
     }
 
     private static ReportRenderBlockDto BindChart(ReportBlockDef b, IReadOnlyDictionary<string, JsonElement> data)

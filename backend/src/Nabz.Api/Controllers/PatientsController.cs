@@ -1,7 +1,7 @@
 /*
  File: backend/src/Nabz.Api/Controllers/PatientsController.cs
- Description: فهرست/کدملی؛ chart فقط پزشک؛ وضعیت ادمین؛ تغییر موبایل
- Parent Dependencies: IPatientService, CurrentUserExtensions
+ Description: فهرست/کدملی؛ chart فقط پزشک؛ وضعیت ادمین؛ تاریخچه HisReception پرونده
+ Parent Dependencies: IPatientService, IHisReceptionService, CurrentUserExtensions
  */
 
 using Microsoft.AspNetCore.Authorization;
@@ -14,7 +14,10 @@ namespace Nabz.Api.Controllers;
 [ApiController]
 [Authorize]
 [Route("api/patients")]
-public sealed class PatientsController(IPatientService patients) : ControllerBase
+public sealed class PatientsController(
+    IPatientService patients,
+    IHisReceptionService hisReceptions,
+    IHisReceptionResultService hisReceptionResults) : ControllerBase
 {
     public record UpdatePhoneBody(string Phone);
 
@@ -41,12 +44,12 @@ public sealed class PatientsController(IPatientService patients) : ControllerBas
         string? HomePostalCode = null,
         bool ApplyHome = false);
 
-    [Authorize(Roles = "Specialist,Admin,Platform")]
+    [Authorize(Roles = "Specialist,Admin,Platform,Reception")]
     [HttpGet("search")]
     public async Task<IActionResult> Search([FromQuery] Guid clinicId, [FromQuery] string? q, [FromQuery] int take = 50, CancellationToken ct = default)
         => Ok(await patients.SearchAsync(clinicId, q, take, ct));
 
-    [Authorize(Roles = "Specialist,Admin,Platform")]
+    [Authorize(Roles = "Specialist,Admin,Platform,Reception")]
     [HttpGet("by-national-id")]
     public async Task<IActionResult> ByNationalId([FromQuery] Guid clinicId, [FromQuery] string nationalId, CancellationToken ct)
     {
@@ -55,7 +58,7 @@ public sealed class PatientsController(IPatientService patients) : ControllerBas
         return Ok(result);
     }
 
-    [Authorize(Roles = "Specialist,Admin,Owner,Platform")]
+    [Authorize(Roles = "Specialist,Admin,Owner,Platform,Reception")]
     [HttpGet("{id:guid}")]
     public async Task<IActionResult> Get(Guid id, CancellationToken ct)
     {
@@ -63,13 +66,64 @@ public sealed class PatientsController(IPatientService patients) : ControllerBas
         return p is null ? NotFound() : Ok(p);
     }
 
-    /// <summary>جزئیات پزشکی پرونده — فقط پزشک.</summary>
+    /// <summary>جزئیات پزشکی پرونده — فقط پزشک (shell سبک؛ خلاصه بالینی جدا).</summary>
     [Authorize(Roles = "Specialist")]
     [HttpGet("{id:guid}/chart")]
     public async Task<IActionResult> Chart(Guid id, CancellationToken ct)
     {
-        var chart = await patients.GetChartAsync(id, ct);
-        return chart is null ? NotFound() : Ok(chart);
+        try
+        {
+            var chart = await patients.GetChartAsync(id, ct);
+            return chart is null ? NotFound(new { error = "پرونده یافت نشد." }) : Ok(chart);
+        }
+        catch (Exception)
+        {
+            return StatusCode(500, new { error = "بارگذاری پرونده ممکن نشد؛ دوباره تلاش کنید." });
+        }
+    }
+
+    /// <summary>خلاصه فرم‌های visit باز — lazy بعد از chart shell.</summary>
+    [Authorize(Roles = "Specialist")]
+    [HttpGet("{id:guid}/clinical-summaries")]
+    public async Task<IActionResult> ClinicalSummaries(Guid id, CancellationToken ct)
+    {
+        var rows = await patients.GetClinicalChartSummariesAsync(id, ct);
+        return Ok(rows);
+    }
+
+    /// <summary>UC-SPC-22 / UC-ADM-37 — تاریخچهٔ مراجعات HIS فقط‌خواندنی روی پرونده.</summary>
+    [Authorize(Roles = "Specialist,Admin,Platform")]
+    [HttpGet("{id:guid}/his-receptions")]
+    public async Task<IActionResult> ListHisReceptions(
+        Guid id,
+        [FromQuery] DateOnly? from,
+        [FromQuery] DateOnly? to,
+        [FromQuery] bool includeCancelled = false,
+        CancellationToken ct = default)
+    {
+        try
+        {
+            return Ok(await hisReceptions.ListByPatientAsync(id, from, to, includeCancelled, ct));
+        }
+        catch (InvalidOperationException ex)
+        {
+            return NotFound(new { error = ex.Message });
+        }
+    }
+
+    /// <summary>UC-ADM-39 / نمایش پرونده — نتایج seed/همگام‌شده per مراجعات بیمار.</summary>
+    [Authorize(Roles = "Specialist,Admin,Platform")]
+    [HttpGet("{id:guid}/his-reception-results")]
+    public async Task<IActionResult> ListHisReceptionResults(Guid id, CancellationToken ct = default)
+    {
+        try
+        {
+            return Ok(await hisReceptionResults.ListByPatientReceptionsAsync(id, ct));
+        }
+        catch (InvalidOperationException ex)
+        {
+            return NotFound(new { error = ex.Message });
+        }
     }
 
     /// <summary>وضعیت پیش‌پذیرش + شرح برای ادمین — بدون پاسخ فرم.</summary>

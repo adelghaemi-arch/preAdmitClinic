@@ -6,6 +6,7 @@
 
 using System.Globalization;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using Nabz.Application.Abstractions;
 using Nabz.Application.Identity;
 using Nabz.Application.Interfaces;
@@ -28,8 +29,22 @@ public sealed class PatientService(
     IEvidenceRepository evidence,
     IClinicRepository clinics,
     IPathwayCatalogRepository pathwayCatalog,
+    IStaffNoticeService staffNotices,
+    IChartReadModelQueue chartReadModelQueue,
     IUnitOfWork uow) : IPatientService
 {
+    /// <summary>با تغییر شکل PatientChartDto این عدد را بالا ببرید تا cache کهنه rebuild شود.</summary>
+    public const int ChartShellSchemaVersion = 1;
+
+    /// <summary>با تغییر شکل ClinicalChartSummaryDto این عدد را بالا ببرید تا فلت کهنه rebuild شود.</summary>
+    public const int ClinicalChartSummarySchemaVersion = 1;
+
+    private static readonly JsonSerializerOptions ClinicalSummaryJsonOptions = new()
+    {
+        PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
+        PropertyNameCaseInsensitive = true
+    };
+
     public Task<PatientDto> AdmitContractMemberAsync(Guid memberId, CancellationToken ct = default)
         => EnsureAdmittedFromMemberAsync(memberId, ct);
 
@@ -193,10 +208,9 @@ public sealed class PatientService(
         var clinic = await clinics.GetCurrentAsync(ct);
         if (clinic is not null)
         {
-            // ساختار آیتم‌ها برای محاسبهٔ درصد پیشرفت پیش‌نویس لازم است
-            var formList = await forms.ListByClinicWithStructureAsync(clinic.Id, FormKind.PreAdmit, ct);
+            // فقط Active کانال — نسخه‌های قدیمی Published/Archived وارد گیت intake نشوند
+            var formList = await forms.ListChannelFormsAsync(clinic.Id, FormKind.PreAdmit, FormChannel.Active, includeStructure: true, ct);
             var publishedMatching = formList
-                .Where(f => f.Status == FormPublishStatus.Published)
                 .Where(f => FormAudienceEvaluator.MatchesFormAudience(f, p, out _))
                 .ToList();
 
@@ -375,60 +389,196 @@ public sealed class PatientService(
         var p = await patients.GetByIdAsync(patientId, ct);
         if (p is null) return null;
 
-        string? formStatus = null;
-        Guid? formId = null;
-        string? formCode = null;
-        var formList = await forms.ListByClinicAsync(p.ClinicId, FormKind.PreAdmit, ct);
-        var published = formList.FirstOrDefault(f => f.Status == FormPublishStatus.Published);
-        if (published is not null)
+        var cached = await patients.GetChartReadModelAsync(patientId, ct);
+        if (IsFreshChartCache(cached, p))
         {
-            formId = published.Id;
-            formCode = published.Code;
-            var response = await forms.GetResponseAsync(p.Id, published.Id, ct);
-            formStatus = response?.Status.ToString() ?? "None";
+            try
+            {
+                var fromCache = JsonSerializer.Deserialize<PatientChartDto>(cached!.ChartJson);
+                if (fromCache is not null)
+                {
+                    await EnsurePreadmitStaffNoticeIfNeededAsync(p, fromCache.FormStatus, ct);
+                    return fromCache with
+                    {
+                        ClinicalSummaries = Array.Empty<ClinicalChartSummaryDto>(),
+                        RecentGps = Array.Empty<GpsPointDto>()
+                    };
+                }
+            }
+            catch (JsonException)
+            {
+                await patients.DeleteChartReadModelAsync(patientId, ct);
+                await uow.SaveChangesAsync(ct);
+            }
         }
 
-        var docEntities = await evidence.ListDocumentGroupsByPatientAsync(p.Id, ct);
-        var docs = docEntities
-            .Select(g => new DocumentGroupDto(g.Id, g.PatientId, g.DocumentType, g.TypeLabelFa, g.Files.Count))
+        // miss/stale: پاسخ زنده ترتیبی (بدون WhenAll روی یک DbContext) + upsert
+        return await BuildAndPersistChartShellAsync(p, ct);
+    }
+
+    public async Task RebuildChartReadModelAsync(Guid patientId, CancellationToken ct = default)
+    {
+        var p = await patients.GetByIdAsync(patientId, ct);
+        if (p is null) return;
+        await BuildAndPersistChartShellAsync(p, ct);
+    }
+
+    public async Task<int> EnqueueStaleChartReadModelsAsync(int take = 50, CancellationToken ct = default)
+    {
+        var ids = await patients.ListPatientIdsNeedingChartRebuildAsync(ChartShellSchemaVersion, take, ct);
+        foreach (var id in ids)
+            chartReadModelQueue.EnqueueRebuild(id);
+        return ids.Count;
+    }
+
+    private static bool IsFreshChartCache(SpecialistChartReadModel? cached, Patient p)
+    {
+        if (cached is null || string.IsNullOrWhiteSpace(cached.ChartJson)) return false;
+        if (cached.SchemaVersion != ChartShellSchemaVersion) return false;
+        if (cached.BuiltAt < p.UpdatedAt) return false;
+        return true;
+    }
+
+    private async Task<PatientChartDto> BuildAndPersistChartShellAsync(Patient p, CancellationToken ct)
+    {
+        var (formStatus, formId, formCode) = await ResolvePreadmitChartFormAsync(p, ct);
+        await EnsurePreadmitStaffNoticeIfNeededAsync(p, formStatus, ct);
+
+        // ترتیبی — همان DbContext scoped تحمل WhenAll ندارد
+        var docGroups = await evidence.ListDocumentGroupSummariesByPatientAsync(p.Id, ct);
+        var docs = docGroups
+            .Select(g => new DocumentGroupDto(g.Id, g.PatientId, g.DocumentType, g.TypeLabelFa, g.FileCount))
             .ToList();
         var portrait = await evidence.GetLatestPortraitAsync(p.Id, ct);
-        var gpsEntities = await evidence.ListGpsByPatientAsync(p.Id, 20, ct);
-        var personName = PersonName.Display(p.Person.FirstName, p.Person.LastName);
-        var gps = gpsEntities
-            .Select(g => new GpsPointDto(
-                g.Id, g.PatientId, g.UserId, g.Lat, g.Lon, g.Accuracy, g.CapturedAt, g.Source,
-                personName, p.Person.NationalId))
-            .ToList();
-
-        // خلاصه بالینی فقط visit باز — همهٔ نویسندگان؛ answers کامل اینجا نیست
-        Guid? openVisitId = null;
-        IReadOnlyList<ClinicalChartSummaryDto> clinicalSummaries = Array.Empty<ClinicalChartSummaryDto>();
         var openVisit = await clinicalForms.GetOpenVisitAsync(p.ClinicId, p.Id, ct);
-        if (openVisit is not null)
+
+        var dto = new PatientChartDto(
+            Map(p), formStatus, formId, formCode, docs, portrait?.StorageKey,
+            Array.Empty<GpsPointDto>(),
+            openVisit?.Id, Array.Empty<ClinicalChartSummaryDto>());
+
+        await patients.UpsertChartReadModelAsync(new SpecialistChartReadModel
         {
-            openVisitId = openVisit.Id;
-            var visitResponses = await clinicalForms.ListVisitResponsesAsync(openVisit.Id, ct);
-            clinicalSummaries = visitResponses.Select(r =>
+            Id = Guid.NewGuid(),
+            PatientId = p.Id,
+            ClinicId = p.ClinicId,
+            ChartJson = JsonSerializer.Serialize(dto),
+            BuiltAt = DateTime.UtcNow,
+            SchemaVersion = ChartShellSchemaVersion
+        }, ct);
+        await uow.SaveChangesAsync(ct);
+        return dto;
+    }
+
+    public async Task<IReadOnlyList<ClinicalChartSummaryDto>> GetClinicalChartSummariesAsync(
+        Guid patientId, CancellationToken ct = default)
+    {
+        var p = await patients.GetByIdAsync(patientId, ct);
+        if (p is null) return Array.Empty<ClinicalChartSummaryDto>();
+        var openVisit = await clinicalForms.GetOpenVisitAsync(p.ClinicId, p.Id, ct);
+        if (openVisit is null) return Array.Empty<ClinicalChartSummaryDto>();
+
+        var stamps = await clinicalForms.ListVisitResponseStampsAsync(openVisit.Id, ct);
+        if (stamps.Count == 0) return Array.Empty<ClinicalChartSummaryDto>();
+
+        var cached = await clinicalForms.ListClinicalSummaryReadModelsByVisitAsync(openVisit.Id, ct);
+        var byResponse = cached.ToDictionary(x => x.ResponseId);
+
+        var result = new List<ClinicalChartSummaryDto>(stamps.Count);
+        foreach (var stamp in stamps)
+        {
+            if (byResponse.TryGetValue(stamp.Id, out var row)
+                && IsFreshClinicalSummary(row, stamp)
+                && TryDeserializeClinicalSummary(row.SummaryJson, out var dto)
+                && dto is not null)
             {
-                var filled = r.Answers.Count(a =>
-                    !a.SkippedByRule
-                    && (!string.IsNullOrWhiteSpace(a.ValueCode) || !string.IsNullOrWhiteSpace(a.ValueRaw)));
-                return new ClinicalChartSummaryDto(
-                    r.Id,
-                    r.FormId,
-                    r.Form?.Title ?? r.FormCode,
-                    r.FormCode,
-                    r.AuthorUserId ?? Guid.Empty,
-                    r.Status.ToString(),
-                    r.SubmittedAt,
-                    filled);
-            }).ToList();
+                result.Add(dto);
+                continue;
+            }
+
+            var rebuilt = await RebuildClinicalChartSummaryCoreAsync(stamp.Id, ct);
+            if (rebuilt is not null)
+                result.Add(rebuilt);
         }
 
-        return new PatientChartDto(
-            Map(p), formStatus, formId, formCode, docs, portrait?.StorageKey, gps,
-            openVisitId, clinicalSummaries);
+        return result;
+    }
+
+    public async Task RebuildClinicalChartSummaryAsync(Guid responseId, CancellationToken ct = default)
+        => await RebuildClinicalChartSummaryCoreAsync(responseId, ct);
+
+    public async Task<int> EnqueueStaleClinicalChartSummariesAsync(int take = 50, CancellationToken ct = default)
+    {
+        var ids = await clinicalForms.ListResponseIdsNeedingClinicalSummaryRebuildAsync(
+            ClinicalChartSummarySchemaVersion, take, ct);
+        foreach (var id in ids)
+            chartReadModelQueue.EnqueueClinicalSummaryRebuild(id);
+        return ids.Count;
+    }
+
+    public async Task<int> EnqueueClinicalSummariesForFormAsync(Guid formId, CancellationToken ct = default)
+    {
+        var ids = await clinicalForms.ListResponseIdsByFormIdAsync(formId, ct);
+        foreach (var id in ids)
+            chartReadModelQueue.EnqueueClinicalSummaryRebuild(id);
+        return ids.Count;
+    }
+
+    private static bool IsFreshClinicalSummary(ClinicalChartSummaryReadModel row, FormResponse stamp)
+        => row.SchemaVersion == ClinicalChartSummarySchemaVersion
+           && row.SourceUpdatedAt >= stamp.UpdatedAt;
+
+    private static bool TryDeserializeClinicalSummary(string json, out ClinicalChartSummaryDto? dto)
+    {
+        try
+        {
+            dto = JsonSerializer.Deserialize<ClinicalChartSummaryDto>(json, ClinicalSummaryJsonOptions);
+            return dto is not null;
+        }
+        catch (JsonException)
+        {
+            dto = null;
+            return false;
+        }
+    }
+
+    private async Task<ClinicalChartSummaryDto?> RebuildClinicalChartSummaryCoreAsync(
+        Guid responseId, CancellationToken ct)
+    {
+        var response = await clinicalForms.GetResponseWithChartStructureAsync(responseId, ct);
+        if (response is null || response.VisitId is null)
+            return null;
+
+        var patient = await patients.GetByIdAsync(response.PatientId, ct);
+        if (patient is null)
+            return null;
+
+        var dto = BuildClinicalChartSummary(response);
+        var answers = dto.FilledSections.SelectMany(s => s.Answers).ToList();
+        await clinicalForms.UpsertClinicalSummaryReadModelAsync(new ClinicalChartSummaryReadModel
+        {
+            Id = Guid.NewGuid(),
+            PatientId = patient.Id,
+            ClinicId = patient.ClinicId,
+            VisitId = response.VisitId.Value,
+            ResponseId = response.Id,
+            FormId = response.FormId,
+            FormCode = response.FormCode,
+            FormTitle = dto.FormTitle,
+            AuthorUserId = response.AuthorUserId ?? Guid.Empty,
+            Status = dto.Status,
+            SubmittedAt = dto.SubmittedAt,
+            FilledCount = dto.FilledCount,
+            ItemCount = dto.ItemCount,
+            SpecialCount = answers.Count(a => a.IsSpecial),
+            RedFlagCount = answers.Count(a => a.IsRedFlag),
+            SummaryJson = JsonSerializer.Serialize(dto, ClinicalSummaryJsonOptions),
+            SchemaVersion = ClinicalChartSummarySchemaVersion,
+            BuiltAt = DateTime.UtcNow,
+            SourceUpdatedAt = response.UpdatedAt
+        }, ct);
+        await uow.SaveChangesAsync(ct);
+        return dto;
     }
 
     public async Task<PatientIntakeStatusDto?> GetIntakeStatusAsync(Guid patientId, CancellationToken ct = default)
@@ -436,18 +586,9 @@ public sealed class PatientService(
         var p = await patients.GetByIdAsync(patientId, ct);
         if (p is null) return null;
 
-        string? formStatus = null;
-        Guid? formId = null;
-        string? formCode = null;
-        var formList = await forms.ListByClinicAsync(p.ClinicId, FormKind.PreAdmit, ct);
-        var published = formList.FirstOrDefault(f => f.Status == FormPublishStatus.Published);
-        if (published is not null)
-        {
-            formId = published.Id;
-            formCode = published.Code;
-            var response = await forms.GetResponseAsync(p.Id, published.Id, ct);
-            formStatus = response?.Status.ToString() ?? "None";
-        }
+        var (formStatus, formId, formCode) = await ResolvePreadmitChartFormAsync(p, ct);
+        // ادمین فقط intake-status می‌بیند؛ همان گپ باید اعلان StaffNotice بسازد
+        await EnsurePreadmitStaffNoticeIfNeededAsync(p, formStatus, ct);
 
         var docs = await evidence.ListDocumentGroupsByPatientAsync(p.Id, ct);
         var portrait = await evidence.GetLatestPortraitAsync(p.Id, ct);
@@ -489,6 +630,7 @@ public sealed class PatientService(
         }
 
         await uow.SaveChangesAsync(ct);
+        chartReadModelQueue.EnqueueRebuild(patientId);
         return Map(p);
     }
 
@@ -515,6 +657,7 @@ public sealed class PatientService(
         if (revs.Count > 0)
             await profileRevisions.AddRangeAsync(revs, ct);
         await uow.SaveChangesAsync(ct);
+        chartReadModelQueue.EnqueueRebuild(patientId);
         return Map(p);
     }
 
@@ -551,8 +694,8 @@ public sealed class PatientService(
     {
         var patient = await patients.GetByIdAsync(patientId, ct);
         if (patient is null) return;
-        var allForms = await forms.ListByClinicWithStructureAsync(patient.ClinicId, FormKind.PreAdmit, ct);
-        foreach (var f in allForms.Where(x => x.Status == FormPublishStatus.Published))
+        var allForms = await forms.ListChannelFormsAsync(patient.ClinicId, FormKind.PreAdmit, FormChannel.Active, includeStructure: true, ct);
+        foreach (var f in allForms)
         {
             var response = await forms.GetResponseAsync(patientId, f.Id, ct);
             if (response is null || response.Status != FormResponseStatus.Draft) continue;
@@ -658,6 +801,7 @@ public sealed class PatientService(
         }
 
         await uow.SaveChangesAsync(ct);
+        chartReadModelQueue.EnqueueRebuild(p.Id);
         await SyncOpenDraftDemographicsAsync(p.Id, ct);
         return Map(p);
     }
@@ -719,6 +863,266 @@ public sealed class PatientService(
         return Map(p, visit);
     }
 
+    /// <summary>UC-ADM-48 / UC-PLT-19 — IntakeCompleted بدون Submitted → اعلان Admin/Platform.</summary>
+    private async Task EnsurePreadmitStaffNoticeIfNeededAsync(Patient p, string? formStatus, CancellationToken ct)
+    {
+        if (!p.IntakeCompleted) return;
+        if (string.Equals(formStatus, FormResponseStatus.Submitted.ToString(), StringComparison.OrdinalIgnoreCase))
+            return;
+        var display = PersonName.Display(p.Person?.FirstName, p.Person?.LastName);
+        await staffNotices.EnsurePreadmitSummaryMissingAsync(p.ClinicId, p.Id, display, ct);
+    }
+
+    /// <summary>
+    /// UC-SPC-04/05 — فرم Active مخاطب + پاسخ Submitted حتی اگر روی نسخهٔ قبلی Code باشد.
+    /// </summary>
+    private async Task<(string? FormStatus, Guid? FormId, string? FormCode)> ResolvePreadmitChartFormAsync(
+        Patient p, CancellationToken ct)
+    {
+        var formList = await forms.ListChannelFormsAsync(p.ClinicId, FormKind.PreAdmit, FormChannel.Active, false, ct);
+        var published = formList.FirstOrDefault(f => FormAudienceEvaluator.MatchesFormAudience(f, p, out _))
+                        ?? formList.FirstOrDefault();
+
+        FormResponse? preadmit = null;
+        Guid? formId = published?.Id;
+        string? formCode = published?.Code;
+
+        // فقط وضعیت/FormId — Answers در GetChart لازم نیست (پاسخ جدا از /forms/.../response می‌آید)
+        if (published is not null)
+        {
+            preadmit = await forms.GetResponseAsync(p.Id, published.Id, ct, includeAnswers: false);
+            if (preadmit is null || preadmit.Status != FormResponseStatus.Submitted)
+                preadmit = await forms.GetLatestSubmittedPreadmitAsync(
+                    p.Id, published.Code, ct, includeAnswers: false) ?? preadmit;
+        }
+
+        if (preadmit is null || preadmit.Status != FormResponseStatus.Submitted)
+            preadmit = await forms.GetLatestSubmittedPreadmitAsync(
+                p.Id, null, ct, includeAnswers: false) ?? preadmit;
+
+        if (preadmit is not null && preadmit.Status == FormResponseStatus.Submitted)
+        {
+            return (
+                preadmit.Status.ToString(),
+                preadmit.FormId,
+                string.IsNullOrWhiteSpace(preadmit.FormCode) ? formCode : preadmit.FormCode);
+        }
+
+        if (preadmit is not null)
+            return (preadmit.Status.ToString(), formId, formCode);
+
+        return (published is null ? null : "None", formId, formCode);
+    }
+
+    /// <summary>UC-SPC-15 — شمارش/مرور فقط یافتهٔ تخصصی؛ دموگرافیک و متا مثل خلاصه پیش‌پذیرش حذف می‌شوند.</summary>
+    internal static ClinicalChartSummaryDto BuildClinicalChartSummary(FormResponse r)
+    {
+        var form = r.Form;
+        var items = form?.Items ?? [];
+        var sectionsById = (form?.Sections ?? []).ToDictionary(s => s.Id);
+        var itemsByCode = items.ToDictionary(i => i.Code, StringComparer.OrdinalIgnoreCase);
+        var skippedCodes = r.Answers
+            .Where(a => a.SkippedByRule)
+            .Select(a => a.ItemCode)
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+
+        // فقط آیتم‌های تخصصی در مخرج پر/ناقص (نه نام/جنس/شناسه/تاریخ مراجعه)
+        var specialtyItems = items
+            .Where(i =>
+            {
+                sectionsById.TryGetValue(i.SectionId, out var sec);
+                return !IsChartGlanceNoiseItem(i, sec);
+            })
+            .ToList();
+
+        var specialtyFilled = r.Answers
+            .Where(a => !a.SkippedByRule
+                        && (!string.IsNullOrWhiteSpace(a.ValueCode) || !string.IsNullOrWhiteSpace(a.ValueRaw))
+                        && itemsByCode.TryGetValue(a.ItemCode, out var item)
+                        && (sectionsById.TryGetValue(item.SectionId, out var sec)
+                            ? !IsChartGlanceNoiseItem(item, sec)
+                            : !IsChartGlanceNoiseItem(item, null)))
+            .ToList();
+
+        var filledCount = specialtyFilled.Count;
+        var itemCount = specialtyItems.Count > 0
+            ? specialtyItems.Count(i => !skippedCodes.Contains(i.Code))
+            : filledCount;
+
+        var chartSections = (form?.Sections ?? [])
+            .OrderBy(s => s.SortOrder)
+            .Select(sec =>
+            {
+                if (IsChartGlanceNoiseSection(sec)) return null;
+                var codes = items
+                    .Where(i => i.SectionId == sec.Id && !IsChartGlanceNoiseItem(i, sec))
+                    .Select(i => i.Code)
+                    .ToHashSet(StringComparer.OrdinalIgnoreCase);
+                var rows = specialtyFilled
+                    .Where(a => codes.Contains(a.ItemCode))
+                    .Select(a => MapChartFilledAnswer(a, itemsByCode))
+                    .ToList();
+                return rows.Count == 0 ? null : new ClinicalChartSectionDto(sec.Code, sec.Title, rows);
+            })
+            .Where(s => s is not null)
+            .Cast<ClinicalChartSectionDto>()
+            .ToList();
+
+        if (chartSections.Count == 0 && specialtyFilled.Count > 0)
+        {
+            chartSections.Add(new ClinicalChartSectionDto(
+                "_",
+                "یافته‌های تخصصی",
+                specialtyFilled.Select(a => MapChartFilledAnswer(a, itemsByCode)).ToList()));
+        }
+
+        return new ClinicalChartSummaryDto(
+            r.Id,
+            r.FormId,
+            form?.Title ?? r.FormCode,
+            r.FormCode,
+            r.AuthorUserId ?? Guid.Empty,
+            r.Status.ToString(),
+            r.SubmittedAt,
+            filledCount,
+            itemCount,
+            chartSections);
+    }
+
+    private static ClinicalChartFilledAnswerDto MapChartFilledAnswer(
+        FormAnswer a, IReadOnlyDictionary<string, FormItem> itemsByCode)
+    {
+        itemsByCode.TryGetValue(a.ItemCode, out var item);
+        var isRed = IsChartRedFlag(item, a);
+        var hasNotes = HasChartNotes(item, a);
+        // هم‌معنی پیش‌پذیرش: بله / توضیح / پرچم قرمز / گزینهٔ مثبت select (سابقه دارد)
+        var isSpecial = isRed || hasNotes
+                        || (item?.InputType == "yn_unk"
+                            && string.Equals(a.ValueCode, "yes", StringComparison.OrdinalIgnoreCase))
+                        || IsAffirmativeSelectRaw(item?.InputType, a.ValueRaw);
+        return new ClinicalChartFilledAnswerDto(
+            a.ItemCode,
+            item?.LabelFa ?? a.ItemCode,
+            a.ValueCode,
+            a.ValueRaw,
+            a.Notes,
+            isRed,
+            hasNotes,
+            isSpecial);
+    }
+
+    /// <summary>
+    /// گزینهٔ مثبت فارسی select مثل «سابقه دارد» / «مصرف دارد» / «دارد» —
+    /// «ندارد» منفی است و special نمی‌شود.
+    /// </summary>
+    internal static bool IsAffirmativeSelectRaw(string? inputType, string? valueRaw)
+    {
+        if (!string.Equals(inputType, "select", StringComparison.OrdinalIgnoreCase))
+            return false;
+        var t = (valueRaw ?? "").Trim();
+        if (t.Length == 0) return false;
+        if (t.Contains("ندارد", StringComparison.Ordinal)) return false;
+        return t.Contains("دارد", StringComparison.Ordinal);
+    }
+
+    /// <summary>بخش هدر/دموگرافیک ویزیت — در نگاه سریع chart نمی‌آید.</summary>
+    internal static bool IsChartGlanceNoiseSection(FormSection section)
+    {
+        var code = section.Code ?? "";
+        var title = Regex.Replace(section.Title ?? "", @"\s+", " ").Trim();
+        if (Regex.IsMatch(code, @"demo|header|meta|identity", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant))
+            return true;
+        return Regex.IsMatch(title, @"مشخصات\s*مراجعه|دموگرافیک|اطلاعات\s*هویتی|هویت\s*بیمار");
+    }
+
+    /// <summary>فیلد عمومی/متا — در خلاصه تخصصی chart نویز است.</summary>
+    internal static bool IsChartGlanceNoiseItem(FormItem item, FormSection? section)
+    {
+        if (section is not null && IsChartGlanceNoiseSection(section)) return true;
+
+        var pref = (item.PrefillFromPatient ?? "").Trim().ToLowerInvariant();
+        if (pref is "fullname" or "full_name" or "firstname" or "first_name" or "lastname" or "last_name"
+            or "nationalid" or "national_id" or "phone" or "mobile"
+            or "gender" or "maritalstatus" or "marital_status"
+            or "birthdate" or "birth_date" or "age"
+            or "patientid" or "id" or "serverid" or "recordid"
+            or "today" or "todayiso" or "formdate"
+            or "doctor" or "doctorname" or "actinguser" or "reporter"
+            or "clinic" or "clinicname" or "center")
+            return true;
+
+        var code = item.Code ?? "";
+        if (Regex.IsMatch(code,
+                @"fullname|recordid|personnel|visitdate|formdate|birthdate|_age$|_age_|gender|marital|nationalid|reporter|physician|doctor|clinic|center|facility",
+                RegexOptions.IgnoreCase | RegexOptions.CultureInvariant))
+            return true;
+
+        var label = Regex.Replace(item.LabelFa ?? "", @"\s+", " ").Trim();
+        if (Regex.IsMatch(label,
+                @"نام\s*(و\s*)?نام\s*خانوادگی|نام کامل|^جنس$|وضعیت\s*تأهل|^سن(\s*\(سال\))?$|تاریخ\s*تولد|شناسه\s*پرونده|شماره\s*پرونده|کد\s*پرونده|تاریخ\s*(مراجعه|انجام|گزارش|ثبت)|شماره\s*پرسنلی|کد\s*پرسنلی|پزشک\s*(گزارش|معالج|انجام)|گزارش‌?کننده|مرکز\s*(انجام|گزارش)|نام\s*مرکز"))
+            return true;
+
+        if (string.IsNullOrWhiteSpace(item.CodingJson) || item.CodingJson == "{}") return false;
+        try
+        {
+            using var doc = JsonDocument.Parse(item.CodingJson);
+            if (doc.RootElement.TryGetProperty("conceptKind", out var kind)
+                && string.Equals(kind.GetString(), "demographics", StringComparison.OrdinalIgnoreCase))
+                return true;
+            if (doc.RootElement.TryGetProperty("aiTags", out var tags) && tags.ValueKind == JsonValueKind.Array)
+            {
+                foreach (var t in tags.EnumerateArray())
+                {
+                    var s = t.GetString() ?? "";
+                    if (Regex.IsMatch(s, @"^(demographics|fullname|recordid|serverid|patientid|age|formdate)$",
+                            RegexOptions.IgnoreCase | RegexOptions.CultureInvariant))
+                        return true;
+                }
+            }
+        }
+        catch (JsonException)
+        {
+            // Coding خراب — فقط code/label
+        }
+        return false;
+    }
+
+    private static bool HasChartNotes(FormItem? item, FormAnswer a)
+    {
+        if (string.IsNullOrWhiteSpace(a.Notes)) return false;
+        if (item?.InputType == "yn_unk"
+            && !string.Equals(a.ValueCode, "yes", StringComparison.OrdinalIgnoreCase))
+            return false;
+        return true;
+    }
+
+    private static bool IsChartRedFlag(FormItem? item, FormAnswer a)
+    {
+        if (item is null) return false;
+        if (!string.Equals(a.ValueCode, "yes", StringComparison.OrdinalIgnoreCase)) return false;
+        if (string.IsNullOrWhiteSpace(item.CodingJson) || item.CodingJson == "{}") return false;
+        try
+        {
+            using var doc = JsonDocument.Parse(item.CodingJson);
+            if (doc.RootElement.TryGetProperty("redFlagOnYes", out var flag)
+                && flag.ValueKind is JsonValueKind.True)
+                return true;
+            if (doc.RootElement.TryGetProperty("aiTags", out var tags) && tags.ValueKind == JsonValueKind.Array)
+            {
+                foreach (var t in tags.EnumerateArray())
+                {
+                    if (string.Equals(t.GetString(), "red_flag", StringComparison.OrdinalIgnoreCase))
+                        return true;
+                }
+            }
+            return false;
+        }
+        catch (JsonException)
+        {
+            return false;
+        }
+    }
+
     private static PatientDto Map(Patient p, DateOnly? scheduledVisitDate = null)
     {
         var person = p.Person;
@@ -731,7 +1135,8 @@ public sealed class PatientService(
             // تکمیل intake یعنی intro دیگر معنا ندارد — برای دادهٔ قدیمی بدون ستون
             p.JourneyIntroSeen || p.IntakeCompleted,
             person.FatherName,
-            scheduledVisitDate);
+            scheduledVisitDate,
+            p.QrToken);
     }
 
     private static bool IsProfileComplete(Person person)

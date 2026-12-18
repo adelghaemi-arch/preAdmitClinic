@@ -110,6 +110,7 @@ export type PatientIntakeDocument = PatientIntakeDocumentGroup;
 
 export type FormInputType =
   | "yn_unk"
+  | "yes_no"
   | "text"
   | "textarea"
   | "number"
@@ -128,7 +129,8 @@ export type FormConceptKind =
   | "family"
   | "lifestyle"
   | "screening"
-  | "behavior";
+  | "behavior"
+  | "clinical";
 
 export type FormAnswerValue = "yes" | "no" | "unknown" | null;
 
@@ -194,6 +196,10 @@ export interface FormDefinition {
   targetAudience: FormTargetAudience;
   sections: FormSectionDefinition[];
   items: FormItemDefinition[];
+  /** نسخهٔ اشاره‌شده در کانال Active (در صورت برگشت از API) */
+  isActive?: boolean;
+  /** نسخهٔ پیش‌نمایش کانال Preview */
+  isPreview?: boolean;
 }
 
 export interface FormAnswer {
@@ -546,11 +552,16 @@ export interface AppUserDto {
   /** شناسه Guid کاربر در Nabz.Api */
   serverId?: string;
   username: string;
+  firstName?: string;
+  lastName?: string;
+  /** نمایشی؛ همیشه از firstName + lastName ساخته می‌شود */
   fullName: string;
   jobTitle: string;
   primaryRole: string;
   medicalCouncilCode: string;
   canAccessAllRoles: boolean;
+  /** کد تخصص از /me (مثلاً gp) — برای زیرپزشک undefined */
+  specialtyCode?: string | null;
 }
 
 export type StationStatus =
@@ -647,6 +658,8 @@ export interface StaffMemberDto {
 
 export interface VisitStationDto {
   id: number;
+  /** Guid سرور DayVisitStation — چک‌این/فراخوان موج ۷ */
+  serverId?: string;
   patientId: number;
   roomCode: string;
   roomName: string;
@@ -705,10 +718,25 @@ export interface PatientAlertDto {
   createdAt: string;
 }
 
+/** اعلان داخلی ادمین کلینیک / ادمین کل (UC-ADM-48 / UC-PLT-19) */
+export interface StaffNoticeDto {
+  id: string;
+  at: string;
+  clinicId: string | null;
+  patientId: string | null;
+  kind: string;
+  title: string;
+  body: string;
+  audienceRoles: string;
+  acknowledged: boolean;
+}
+
 export interface PatientFullDto {
   id: number;
   /** شناسه Guid سرور برای API (وقتی از بک پر شود) */
   serverId?: string;
+  /** کلینیک پرونده — فیلتر صف پذیرش */
+  clinicId?: string | null;
   qrToken: string;
   fullName: string;
   firstName?: string;
@@ -774,6 +802,24 @@ export interface PatientFullDto {
 }
 
 /** خلاصه سبک برای brief مطب؛ هم‌تراز ClinicalChartSummaryApi */
+export interface ClinicalChartFilledAnswerDto {
+  itemCode: string;
+  labelFa: string;
+  valueCode?: string | null;
+  valueRaw?: string | null;
+  notes?: string | null;
+  isRedFlag?: boolean;
+  hasNotes?: boolean;
+  /** بله / توضیح / پرچم — مثل مود اولویت بالینی پیش‌پذیرش */
+  isSpecial?: boolean;
+}
+
+export interface ClinicalChartSectionDto {
+  sectionCode: string;
+  sectionTitle: string;
+  answers: ClinicalChartFilledAnswerDto[];
+}
+
 export interface ClinicalChartSummaryDto {
   responseId: string;
   formId: string;
@@ -783,6 +829,8 @@ export interface ClinicalChartSummaryDto {
   status: string;
   submittedAt?: string | null;
   filledCount: number;
+  itemCount?: number;
+  filledSections?: ClinicalChartSectionDto[];
 }
 
 export interface CompanionLinkDto {
@@ -792,6 +840,10 @@ export interface CompanionLinkDto {
   relationship: string;
   permission: string;
   visibility: CompanionVisibility;
+  /** Guid سرور لینک — برای UNLINK/API */
+  serverId?: string;
+  /** Guid سرور بیمار لینک‌شده */
+  patientServerId?: string;
 }
 
 /* ---------- corporate health contracts & pre-registration funnel ---------- */
@@ -835,6 +887,8 @@ export interface ContractPathwayRule {
   id: string;
   /** وقتی قانون از مسیر کتابخانه attach شده */
   libraryPathwayId?: string | null;
+  /** Legacy name used by older contract payloads. */
+  libraryRuleId?: string | null;
   title: string;
   gender: "همه" | "مرد" | "زن";
   minAge: number | null;
@@ -983,6 +1037,8 @@ export interface ClinicSnapshot {
   contracts: CorporateContract[];
   forms: FormDefinition[];
   platform: PlatformState;
+  /** اعلان‌های StaffNotice برای Admin/Platform */
+  staffNotices: StaffNoticeDto[];
   serverTime: string;
 }
 

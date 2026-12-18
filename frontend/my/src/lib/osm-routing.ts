@@ -11,6 +11,7 @@ import type { OsmLocalSettings, PlatformSettings } from "@/types/clinic";
 export interface GeoPoint {
   lat: number;
   lon: number;
+  address?: string;
 }
 
 export interface GeocodeResult extends GeoPoint {

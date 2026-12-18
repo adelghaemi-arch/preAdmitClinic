@@ -31,3 +31,7 @@ server/docker-compose.yml
 
 **/__pycache__/
 *.pyc
+
+# local DB dumps
+_tmp/
+

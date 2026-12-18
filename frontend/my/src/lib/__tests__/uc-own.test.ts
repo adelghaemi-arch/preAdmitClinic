@@ -24,8 +24,10 @@ import {
 import {
   clampMobileInput,
   clampNationalIdInput,
+  displayFullName,
   isValidIranMobile,
   normalizeMobile,
+  splitPersonName,
 } from "@/lib/person-identity";
 import { getRequestRole, setRequestRole } from "@/lib/role-context";
 import { toLatinDigits } from "@/lib/persian";
@@ -36,6 +38,17 @@ import { minimalPatient, selfCompanionLink } from "./test-fixtures";
 function normalizeOtpDigits(codeRaw: string): string {
   return toLatinDigits(codeRaw).replace(/\D/g, "");
 }
+
+describe("UC-OWN-13 — نام و نام‌خانوادگی جدا", () => {
+  it("displayFullName / splitPersonName: ترکیب و جداسازی بدون تک‌فیلد ورودی", () => {
+    expect(displayFullName("علی", "رضایی")).toBe("علی رضایی");
+    expect(splitPersonName("علی رضایی")).toEqual({ firstName: "علی", lastName: "رضایی" });
+    expect(splitPersonName("علی")).toEqual({ firstName: "علی", lastName: "" });
+    expect(displayFullName(splitPersonName("مریم احمدی نژاد").firstName, splitPersonName("مریم احمدی نژاد").lastName)).toBe(
+      "مریم احمدی نژاد"
+    );
+  });
+});
 
 describe("UC-OWN-01", () => {
   it("normalizePhone / normalizeMobile: فارسی، +98، 0098، 98 و ۹… را به ۰۹… تبدیل می‌کند", () => {

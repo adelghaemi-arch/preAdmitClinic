@@ -21,8 +21,15 @@ public sealed class InMemoryStore
     public List<HisInsurance> HisInsurances { get; } = [];
     public List<HisExternalValueMap> HisExternalValueMaps { get; } = [];
     public List<HisPatientStaging> HisPatientStagings { get; } = [];
+    public List<HisReception> HisReceptions { get; } = [];
+    public List<HisCatalogItem> HisCatalogItems { get; } = [];
+    public List<HisReceptionResult> HisReceptionResults { get; } = [];
+    public List<PacsStudy> PacsStudies { get; } = [];
+    public List<CompanionLink> CompanionLinks { get; } = [];
     public List<CorporateContract> Contracts { get; } = [];
     public List<ContractMember> Members { get; } = [];
+    public List<ContractDayQuota> DayQuotas { get; } = [];
+    public List<DayVisitStation> DayVisitStations { get; } = [];
     public List<ContractSupervisor> Supervisors { get; } = [];
     public List<ContractPathwayRule> PathwayRules { get; } = [];
     public List<PathwayDefinition> PathwayDefinitions { get; } = [];
@@ -32,6 +39,7 @@ public sealed class InMemoryStore
     public List<Patient> Patients { get; } = [];
     public List<PatientProfileRevision> ProfileRevisions { get; } = [];
     public List<FormDefinition> Forms { get; } = [];
+    public List<FormChannelPointer> FormChannelPointers { get; } = [];
     public List<FormSection> FormSections { get; } = [];
     public List<FormItem> FormItems { get; } = [];
     public List<FormResponse> Responses { get; } = [];
@@ -49,6 +57,9 @@ public sealed class InMemoryStore
     public List<SmsCampaignTemplate> SmsCampaignTemplates { get; } = [];
     public List<ReportTemplate> ReportTemplates { get; } = [];
     public List<ApiAbuseIncident> ApiAbuseIncidents { get; } = [];
+    public List<StaffNotice> StaffNotices { get; } = [];
+    public List<SpecialistChartReadModel> ChartReadModels { get; } = [];
+    public List<ClinicalChartSummaryReadModel> ClinicalSummaryReadModels { get; } = [];
 
     /// <summary>همگام‌سازی navigationهای تغییر یافته در حافظه با لیست‌های flat برای fake repository.</summary>
     public void SyncNavigation()

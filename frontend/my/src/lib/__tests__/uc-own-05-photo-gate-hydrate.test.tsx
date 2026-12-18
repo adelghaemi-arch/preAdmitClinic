@@ -103,6 +103,7 @@ describe("UC-OWN-05 photo gate hydrate", () => {
         forms={[publishedForm()]}
         onAction={async () => ({ ok: true })}
         busy={false}
+        enableFraudWatch={false}
       />
     );
 

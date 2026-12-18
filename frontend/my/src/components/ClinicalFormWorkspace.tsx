@@ -1,13 +1,12 @@
 /*
  File: frontend/my/src/components/ClinicalFormWorkspace.tsx
- Description: ویزیت بالینی — hub تکمیل + طراحی فرم‌های اختصاصی پزشک
- Parent Dependencies: ClinicalFormFillPanel, ClinicalFormsBuilder
+ Description: hub تکمیل فرم بالینی پزشک — بدون طراحی (طراحی فقط Admin/Platform)
+ Parent Dependencies: ClinicalFormFillPanel
  */
 
-import React, { useState } from "react";
+import React from "react";
 import type { PatientFullDto } from "@/types/clinic";
 import { ClinicalFormFillPanel } from "./ClinicalFormFillPanel";
-import { ClinicalFormsBuilder } from "./ClinicalFormsBuilder";
 
 interface ClinicalFormWorkspaceProps {
   clinicId: string;
@@ -22,38 +21,13 @@ export function ClinicalFormWorkspace({
   actorFullName = "",
   clinicName = "",
 }: ClinicalFormWorkspaceProps) {
-  const [hubTab, setHubTab] = useState<"fill" | "design">("fill");
-
   return (
-    <div className="space-y-5">
-      <div className="flex gap-2">
-        <button
-          type="button"
-          className={`rounded-xl px-3 py-2 text-xs font-bold ${hubTab === "fill" ? "bg-teal-700 text-white" : "bg-slate-100 text-slate-700"}`}
-          onClick={() => setHubTab("fill")}
-        >
-          تکمیل فرم
-        </button>
-        <button
-          type="button"
-          className={`rounded-xl px-3 py-2 text-xs font-bold ${hubTab === "design" ? "bg-teal-700 text-white" : "bg-slate-100 text-slate-700"}`}
-          onClick={() => setHubTab("design")}
-        >
-          طراحی فرم‌های من
-        </button>
-      </div>
-
-      {hubTab === "design" ? (
-        <ClinicalFormsBuilder clinicId={clinicId} asClinicAdmin={false} />
-      ) : (
-        <ClinicalFormFillPanel
-          clinicId={clinicId}
-          patient={patient}
-          layout="hub"
-          actorFullName={actorFullName}
-          clinicName={clinicName}
-        />
-      )}
-    </div>
+    <ClinicalFormFillPanel
+      clinicId={clinicId}
+      patient={patient}
+      layout="hub"
+      actorFullName={actorFullName}
+      clinicName={clinicName}
+    />
   );
 }

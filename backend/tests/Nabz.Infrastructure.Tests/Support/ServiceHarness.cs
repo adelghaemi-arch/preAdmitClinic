@@ -32,17 +32,25 @@ public sealed class ServiceHarness
     public FakeHisInsuranceRepository HisInsurances { get; }
     public FakeHisExternalValueMapRepository HisValueMaps { get; }
     public FakeHisPatientStagingRepository HisPatients { get; }
+    public FakeHisReceptionRepository HisReceptions { get; }
+    public FakeHisCatalogRepository HisCatalog { get; }
+    public FakeHisReceptionResultRepository HisReceptionResults { get; }
+    public FakeContractDayQuotaRepository DayQuotas { get; }
+    public FakeDayVisitStationRepository DayVisitStations { get; }
+    public FakeCompanionLinkRepository CompanionLinks { get; }
     public FakeContractRepository Contracts { get; }
     public FakeHisInsuranceSource HisSource { get; } = new();
     public FakePathwayCatalogRepository PathwayCatalog { get; }
     public FakePatientRepository Patients { get; }
     public FakePatientProfileRevisionRepository ProfileRevisions { get; }
     public FakeFormRepository Forms { get; }
+    public FakeFormChannelPointerRepository FormChannelPointers { get; }
     public FakeClinicalFormRepository ClinicalForms { get; }
     public FakeEvidenceRepository Evidence { get; }
     public FakePlatformRepository Platform { get; }
     public FakeSmsCampaignTemplateRepository SmsTemplates { get; }
     public FakeReportTemplateRepository ReportTemplates { get; }
+    public FakeStaffNoticeRepository StaffNotices { get; }
 
     public ServiceHarness()
     {
@@ -55,16 +63,24 @@ public sealed class ServiceHarness
         HisInsurances = new FakeHisInsuranceRepository(Store);
         HisValueMaps = new FakeHisExternalValueMapRepository(Store);
         HisPatients = new FakeHisPatientStagingRepository(Store);
+        HisReceptions = new FakeHisReceptionRepository(Store);
+        HisCatalog = new FakeHisCatalogRepository(Store);
+        HisReceptionResults = new FakeHisReceptionResultRepository(Store);
+        DayQuotas = new FakeContractDayQuotaRepository(Store);
+        DayVisitStations = new FakeDayVisitStationRepository(Store);
+        CompanionLinks = new FakeCompanionLinkRepository(Store);
         Contracts = new FakeContractRepository(Store);
         PathwayCatalog = new FakePathwayCatalogRepository(Store);
         Patients = new FakePatientRepository(Store);
         ProfileRevisions = new FakePatientProfileRevisionRepository(Store);
         Forms = new FakeFormRepository(Store);
+        FormChannelPointers = new FakeFormChannelPointerRepository(Store);
         ClinicalForms = new FakeClinicalFormRepository(Store);
         Evidence = new FakeEvidenceRepository(Store);
         Platform = new FakePlatformRepository(Store);
         SmsTemplates = new FakeSmsCampaignTemplateRepository(Store);
         ReportTemplates = new FakeReportTemplateRepository(Store);
+        StaffNotices = new FakeStaffNoticeRepository(Store);
         DatabaseReset = new FakeDatabaseFactoryReset(Store);
         Seeder = new FakeAppDataSeeder(Store);
         SeedDefaultSmsTemplate();
@@ -129,14 +145,21 @@ public sealed class ServiceHarness
             NullLogger<ApiAbuseGuardService>.Instance);
     }
 
-    public FormService CreateFormService() => new(Forms, Patients, ProfileRevisions, Users, Contracts, UnitOfWork);
+    public FormService CreateFormService() =>
+        new(Forms, FormChannelPointers, Patients, ProfileRevisions, Users, Contracts,
+            CreateContractScheduleService(), new NoOpChartReadModelQueue(), UnitOfWork);
 
-    public ClinicalFormService CreateClinicalFormService() => new(ClinicalForms, Forms, Patients, Users, UnitOfWork);
+    public ClinicalFormService CreateClinicalFormService() =>
+        new(ClinicalForms, Forms, FormChannelPointers, Patients, Users, new NoOpChartReadModelQueue(), UnitOfWork);
 
-    public EvidenceService CreateEvidenceService() => new(Evidence, Patients, ProfileRevisions, Platform, Files, UnitOfWork);
+    public EvidenceService CreateEvidenceService() =>
+        new(Evidence, Patients, ProfileRevisions, Platform, Files, new NoOpChartReadModelQueue(), UnitOfWork);
+
+    public StaffNoticeService CreateStaffNoticeService() => new(StaffNotices, UnitOfWork);
 
     public PatientService CreatePatientService() =>
-        new(Patients, ProfileRevisions, Contracts, Users, Persons, Forms, ClinicalForms, Evidence, Clinics, PathwayCatalog, UnitOfWork);
+        new(Patients, ProfileRevisions, Contracts, Users, Persons, Forms, ClinicalForms, Evidence, Clinics, PathwayCatalog,
+            CreateStaffNoticeService(), new NoOpChartReadModelQueue(), UnitOfWork);
 
     public ContractService CreateContractService(string fixedOtp = "12345")
     {
@@ -151,6 +174,46 @@ public sealed class ServiceHarness
 
     public HisInsuranceService CreateHisInsuranceService()
         => new(HisInsurances, HisSource, UnitOfWork);
+
+    public HisReceptionService CreateHisReceptionService(int maxReceptions = 5000)
+        => new(
+            Contracts,
+            Patients,
+            HisReceptions,
+            HisSource,
+            UnitOfWork,
+            Options.Create(new HisIntegrationOptions { MaxReceptionsPerSync = maxReceptions }));
+
+    public HisCatalogService CreateHisCatalogService()
+        => new(HisCatalog, HisSource, UnitOfWork);
+
+    public HisReceptionResultService CreateHisReceptionResultService()
+        => new(HisReceptionResults, HisReceptions, Patients, HisSource, UnitOfWork);
+
+    public ContractScheduleService CreateContractScheduleService(string? fixedOtp = "12345")
+        => new(
+            Contracts,
+            DayQuotas,
+            Clinics,
+            Sms,
+            UnitOfWork,
+            Options.Create(new AuthOptions { FixedOtp = fixedOtp }),
+            Options.Create(new KavenegarOptions { InviteTemplate = "invite", ApiKey = "test-key", Sender = "1000" }),
+            NullLogger<ContractScheduleService>.Instance);
+
+    public CompanionLinkService CreateCompanionLinkService()
+        => new(CompanionLinks, Patients, Users, UnitOfWork);
+
+    public DayOfVisitService CreateDayOfVisitService()
+        => new(
+            DayVisitStations,
+            Contracts,
+            Patients,
+            PathwayCatalog,
+            Users,
+            CreatePatientService(),
+            CreateCompanionLinkService(),
+            UnitOfWork);
 
     public (IntakePdfService Service, FakeBrowserPdfRenderer Renderer) CreateIntakePdfService(string fixedOtp = "12345")
     {
@@ -255,6 +318,15 @@ public sealed class ServiceHarness
         Store.FormItems.Add(item);
         form.Sections.Add(section);
         form.Items.Add(item);
+        // تست‌ها بدون PublishService؛ Active/Preview را مستقیم ست می‌کنیم
+        Store.FormChannelPointers.Add(new FormChannelPointer
+        {
+            ClinicId = clinicId,
+            Kind = FormKind.PreAdmit,
+            Code = code,
+            ActiveFormDefinitionId = form.Id,
+            PreviewFormDefinitionId = form.Id
+        });
         return (form.Id, item.Id, item.Code);
     }
 

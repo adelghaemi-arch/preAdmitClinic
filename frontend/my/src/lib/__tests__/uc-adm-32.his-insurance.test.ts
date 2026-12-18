@@ -1,6 +1,6 @@
 /*
  File: frontend/my/src/lib/__tests__/uc-adm-32.his-insurance.test.ts
- Description: نگاشت قرارداد با ExternalId بیمه HIS و قفل بدون پیوند
+ Description: نگاشت قرارداد HIS + گیت sync + انتخاب Enrich از سطل Matched
  Parent Dependencies: mapApiContract
  */
 import { describe, expect, it } from "vitest";
@@ -37,12 +37,29 @@ describe("UC-ADM-32/34 his insurance on contract", () => {
     expect(Boolean(c.hisInsuranceExternalId)).toBe(false);
   });
 
-  it("UC-ADM-35: only apply-ready staging rows are selectable", () => {
-    const rows = [
-      { id: "a", isApplyReady: false, missingFields: ["موبایل", "جنسیت"] },
-      { id: "b", isApplyReady: true, missingFields: [] as string[] },
+  it("UC-ADM-35: only complete Matched rows are selectable for Enrich", () => {
+    const matched = [
+      { stagingId: "a", dataComplete: false, missingFields: ["موبایل", "جنسیت"] },
+      { stagingId: "b", dataComplete: true, missingFields: [] as string[] },
     ];
-    const selectable = rows.filter((r) => r.isApplyReady).map((r) => r.id);
+    const selectable = matched.filter((r) => r.dataComplete).map((r) => r.stagingId);
     expect(selectable).toEqual(["b"]);
+  });
+
+  it("UC-ADM-35: reconciliation bucket counts mirror API DTO shape", () => {
+    const recon = {
+      matchedCount: 2,
+      hisOnlyCount: 1,
+      rosterOnlyCount: 3,
+      invalidCount: 0,
+      matched: [{ stagingId: "m1" }, { stagingId: "m2" }],
+      hisOnly: [{ stagingId: "h1" }],
+      rosterOnly: [{ memberId: "r1" }, { memberId: "r2" }, { memberId: "r3" }],
+      invalid: [] as Array<{ stagingId: string }>,
+    };
+    expect(recon.matched.length).toBe(recon.matchedCount);
+    expect(recon.hisOnly.length).toBe(recon.hisOnlyCount);
+    expect(recon.rosterOnly.length).toBe(recon.rosterOnlyCount);
+    expect(recon.invalid.length).toBe(recon.invalidCount);
   });
 });

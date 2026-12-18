@@ -74,9 +74,10 @@ describe("UC-ADM-08", () => {
 });
 
 describe("UC-ADM-09", () => {
-  it("صفحات عملیاتی reception در دسترس ادمین v1 نیست", () => {
-    expect(allowedPagesFor("admin")).not.toContain("admission");
-    expect(allowedPagesFor("admin")).not.toContain("queues");
+  it("موج ۸ — صفحات پذیرش روز برای ادمین با V3_OPS در دسترس است", () => {
+    // قبلاً NON_V1 بود؛ JWT Admin همان مسیر ops نوشتنی را می‌زند
+    expect(allowedPagesFor("admin")).toContain("admission");
+    expect(allowedPagesFor("admin")).toContain("queues");
   });
 });
 
@@ -142,10 +143,16 @@ describe("UC-ADM-16", () => {
 });
 
 describe("UC-ADM-17", () => {
-  it("selectableRoles در v1 فقط V1_ROLES", () => {
+  it("selectableRoles شامل V1 و در صورت فلگ، companion/ops اسکلت", () => {
     const ids = selectableRoles().map((r) => r.id);
     for (const id of ids) {
-      expect(V1_ROLES).toContain(id);
+      const allowed =
+        V1_ROLES.includes(id as (typeof V1_ROLES)[number]) ||
+        id === "patient" ||
+        id === "reception" ||
+        id === "paraclinic";
+      expect(allowed).toBe(true);
     }
+    expect(ids).toEqual(expect.arrayContaining(["admin", "platform"]));
   });
 });

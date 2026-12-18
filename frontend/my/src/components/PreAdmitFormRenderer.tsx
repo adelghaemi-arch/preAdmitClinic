@@ -61,6 +61,7 @@ import { PreAdmitDocumentsPanel } from "@/components/PreAdmitDocumentsPanel";
 import { ContextualIntakeUpload } from "@/components/ContextualIntakeUpload";
 import { usePatientPortraitUrl } from "@/hooks/usePatientPortraitUrl";
 import { screeningDocumentPromptsForItem } from "@/lib/intake-documents";
+import { hasFraudConsent, recordFraudConsent } from "@/lib/fraud-consent";
 
 /** Screening / vaccination sections rendered as a final dossier phase, not in the main stepper. */
 const SCREENING_SECTION_CODES = new Set(["CA_F_SEC_9", "CA_M_SEC_10"]);
@@ -365,6 +366,9 @@ export function PreAdmitFormRenderer({
     () => resolveFormForPatient(forms, patient.gender, patient.age),
     [forms, patient.gender, patient.age]
   );
+  // UC-OWN-16 — رضایت کوتاه قبل از شروع fraud
+  const consentKey = patient.serverId ?? patient.id;
+  const [fraudConsented, setFraudConsented] = useState(() => hasFraudConsent(consentKey));
   const [sectionIndex, setSectionIndex] = useState(0);
   const [onScreeningPhase, setOnScreeningPhase] = useState(false);
   const [onDocumentsPhase, setOnDocumentsPhase] = useState(false);
@@ -882,6 +886,8 @@ export function PreAdmitFormRenderer({
   const fraudWatch = useMemo(() => {
     // فلگ پلتفرم خاموش ⇒ بدون نشست/فریم ضدتقلب
     if (!enableFraudWatch) return null;
+    // UC-OWN-16 — بدون رضایت کوتاه، capture شروع نمی‌شود
+    if (!fraudConsented) return null;
     return {
       patientId: patient.id,
       userId,
@@ -925,7 +931,7 @@ export function PreAdmitFormRenderer({
         await onAction({ action: "END_FRAUD_CAMERA_SESSION", sessionId, silent: true });
       },
     };
-  }, [enableFraudWatch, patient.id, patient.serverId, userId, fraudIntervalSeconds, onAction]);
+  }, [enableFraudWatch, fraudConsented, patient.id, patient.serverId, userId, fraudIntervalSeconds, onAction]);
 
   useEffect(() => {
     return () => stopOwnerGpsWatch();
@@ -979,6 +985,36 @@ export function PreAdmitFormRenderer({
     !readOnly && !submitted && !resolvedPhoto && !patient.hasPortrait;
 
   if (needsPhotoGate) {
+    if (enableFraudWatch && !fraudConsented) {
+      return (
+        <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
+          <h3 className="text-sm font-extrabold text-slate-900">رضایت کوتاه ثبت هویت تصویری</h3>
+          <p className="mt-2 text-xs leading-6 text-slate-600">
+            برای جلوگیری از سوءاستفاده هویت، هنگام ثبت عکس ممکن است چند فریم امنیتی ذخیره شود.
+            این فریم‌ها فقط برای بازبینی امنیتی کلینیک است و جایگزین تشخیص پزشکی نیست.
+          </p>
+          <button
+            type="button"
+            className="mt-4 rounded-xl bg-teal-700 px-4 py-2.5 text-xs font-bold text-white hover:bg-teal-800"
+            onClick={() => {
+              const at = recordFraudConsent(consentKey);
+              setFraudConsented(true);
+              void onAction({
+                action: "RECORD_FRAUD_CONSENT",
+                patientId: patient.id,
+                serverPatientId: patient.serverId,
+                consentedAt: at,
+                silent: true,
+              }).catch(() => {
+                /* رضایت محلی کافی است اگر اکشن هنوز wired نباشد */
+              });
+            }}
+          >
+            موافقم — ادامه ثبت عکس
+          </button>
+        </div>
+      );
+    }
     return (
       <PatientPhotoCapture
         patientName={patient.fullName}

@@ -275,7 +275,8 @@ public sealed class AuthService(
             clinic?.Id,
             contractId,
             user.IsActive,
-            ReadFontScale(user.UiPrefsJson));
+            ReadFontScale(user.UiPrefsJson),
+            user.SpecialtyCode);
     }
 
     // بازهٔ پیوسته ۹۰٪…۲۰۰٪ با گام ۰٫۰۵

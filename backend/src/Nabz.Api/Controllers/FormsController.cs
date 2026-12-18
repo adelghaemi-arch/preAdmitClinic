@@ -24,12 +24,19 @@ public sealed class FormsController(
     [Authorize(Roles = "Admin,Specialist,Owner,Platform")]
     [HttpGet]
     public async Task<IActionResult> List([FromQuery] Guid clinicId, CancellationToken ct)
-        => Ok(await forms.ListFormsAsync(clinicId, ct));
+        => Ok(await forms.ListFormsAsync(clinicId, channel: null, ct));
 
     [Authorize(Roles = "Admin,Specialist,Owner,Platform")]
     [HttpGet("structures")]
-    public async Task<IActionResult> ListStructures([FromQuery] Guid clinicId, CancellationToken ct)
-        => Ok(await forms.ListStructuresAsync(clinicId, ct));
+    public async Task<IActionResult> ListStructures(
+        [FromQuery] Guid clinicId, [FromQuery] string? channel = "active", CancellationToken ct = default)
+    {
+        var ch = ParseFormChannel(channel);
+        // Preview فقط برای طراحی ادمین — بیمار/پزشک نباید پیش‌نمایش unpublished را ببیند
+        if (ch == FormChannel.Preview && !User.IsInRole("Admin") && !User.IsInRole("Platform"))
+            return StatusCode(StatusCodes.Status403Forbidden, new { ok = false, error = "پیش‌نمایش فقط برای ادمین مجاز است." });
+        return Ok(await forms.ListStructuresAsync(clinicId, ch, ct));
+    }
 
     [Authorize(Roles = "Admin,Platform")]
     [HttpGet("package")]
@@ -87,9 +94,45 @@ public sealed class FormsController(
 
     [Authorize(Roles = "Admin,Platform")]
     [HttpPost("{id:guid}/publish")]
-    public async Task<IActionResult> Publish(Guid id, CancellationToken ct)
+    public async Task<IActionResult> Publish(Guid id, [FromQuery] bool setActive = true, CancellationToken ct = default)
     {
-        await forms.PublishFormAsync(id, ct);
+        await forms.PublishFormAsync(id, setActive, ct);
+        return Ok(new { ok = true });
+    }
+
+    [Authorize(Roles = "Admin,Platform")]
+    [HttpGet("versions")]
+    public async Task<IActionResult> ListVersions(
+        [FromQuery] Guid clinicId, [FromQuery] string code, CancellationToken ct)
+        => Ok(await forms.ListVersionsAsync(clinicId, code, ct));
+
+    [Authorize(Roles = "Admin,Platform")]
+    [HttpPost("{id:guid}/fork")]
+    public async Task<IActionResult> Fork(Guid id, CancellationToken ct)
+        => Ok(await forms.ForkFormAsync(id, ct));
+
+    [Authorize(Roles = "Admin,Platform")]
+    [HttpPut("channels/{code}")]
+    public async Task<IActionResult> SetChannel(
+        string code, [FromQuery] Guid clinicId, [FromBody] PreAdmitSetChannelBody body, CancellationToken ct)
+    {
+        await forms.SetChannelAsync(clinicId, code, body.ActiveFormId, body.PreviewFormId, ct);
+        return Ok(new { ok = true });
+    }
+
+    [Authorize(Roles = "Admin,Platform")]
+    [HttpGet("channels/{code}")]
+    public async Task<IActionResult> GetChannel(string code, [FromQuery] Guid clinicId, CancellationToken ct)
+    {
+        var ch = await forms.GetChannelAsync(clinicId, code, ct);
+        return ch is null ? NotFound() : Ok(ch);
+    }
+
+    [Authorize(Roles = "Admin,Platform")]
+    [HttpPost("{id:guid}/structure-from-json")]
+    public async Task<IActionResult> StructureFromJson(Guid id, [FromBody] FormPackageFormDto body, CancellationToken ct)
+    {
+        await forms.ApplyStructureFromPackageFormAsync(id, body, ct);
         return Ok(new { ok = true });
     }
 
@@ -169,12 +212,17 @@ public sealed class FormsController(
         }
     }
 
-    // فقط پزشک جزئیات پاسخ پزشکی را می‌بیند
+    // فقط پزشک جزئیات پاسخ پزشکی را می‌بیند؛ mode=flags فقط مورد خاص
     [Authorize(Roles = "Specialist")]
     [HttpGet("responses")]
-    public async Task<IActionResult> GetResponseSpecialist([FromQuery] Guid patientId, [FromQuery] Guid formId, CancellationToken ct)
+    public async Task<IActionResult> GetResponseSpecialist(
+        [FromQuery] Guid patientId,
+        [FromQuery] Guid formId,
+        [FromQuery] string? mode,
+        CancellationToken ct)
     {
-        var r = await forms.GetResponseForSpecialistAsync(patientId, formId, ct);
+        var flagsOnly = string.Equals(mode, "flags", StringComparison.OrdinalIgnoreCase);
+        var r = await forms.GetResponseForSpecialistAsync(patientId, formId, ct, flagsOnly);
         return r is null ? NotFound(new { ok = false, incomplete = true }) : Ok(r);
     }
 
@@ -201,4 +249,15 @@ public sealed class FormsController(
     public record StructureBody(List<FormSectionUpsert> Sections, List<FormItemUpsert> Items);
     public record ReorderItem(Guid ItemId, int SortOrder);
     public record SaveResponseBody(Guid PatientId, Guid FormId, bool Submit, List<FormAnswerInput> Answers);
+
+    private static FormChannel ParseFormChannel(string? raw)
+    {
+        if (string.IsNullOrWhiteSpace(raw) || raw.Equals("active", StringComparison.OrdinalIgnoreCase))
+            return FormChannel.Active;
+        if (raw.Equals("preview", StringComparison.OrdinalIgnoreCase))
+            return FormChannel.Preview;
+        throw new InvalidOperationException("channel باید active یا preview باشد.");
+    }
 }
+
+public sealed record PreAdmitSetChannelBody(Guid? ActiveFormId, Guid? PreviewFormId);

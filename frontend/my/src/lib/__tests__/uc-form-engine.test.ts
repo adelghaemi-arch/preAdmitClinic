@@ -101,6 +101,30 @@ describe("UC-ADM-10", () => {
     expect(validateFormDefinitionCoding(form)).toEqual([]);
   });
 
+  it("resolveFormForPatient: dedupe code با اولویت isActive", () => {
+    const base = minimalForm([
+      minimalItem({
+        coding: { snomed: ["1"], loinc: [], icd10: [], umls: ["C1234567"], conceptKind: "symptom", aiTags: [] },
+      }),
+    ]);
+    const older: FormDefinition = {
+      ...base,
+      id: "1",
+      version: 1,
+      isActive: false,
+      targetAudience: { gender: "مرد", ageMin: 18, ageMax: null, maritalStatuses: [] },
+    };
+    const newer: FormDefinition = {
+      ...base,
+      id: "2",
+      version: 2,
+      isActive: true,
+      targetAudience: { gender: "مرد", ageMin: 18, ageMax: null, maritalStatuses: [] },
+    };
+    expect(resolveFormForPatient([older, newer], "مرد", 30)?.id).toBe("2");
+    expect(resolveFormForPatient([newer, older], "مرد", 30)?.id).toBe("2");
+  });
+
   it("resolveFormForPatient: جنسیت و سن مخاطب", () => {
     const forms: FormDefinition[] = [
       minimalForm([

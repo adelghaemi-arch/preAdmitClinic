@@ -1,6 +1,6 @@
 /*
  File: backend/src/Nabz.Domain/Entities/FormEntities.cs
- Description: تعریف فرم پیش‌پذیرش/بالینی، پاسخ (IncludeAudienceHidden)، تگ تخصص، visit، concept
+ Description: تعریف فرم پیش‌پذیرش/بالینی، کانال Active/Preview، پاسخ با FormVersion، visit، concept
  Parent Dependencies: FormPublishStatus, FormResponseStatus, FormKind, FormOwnerScope
  */
 
@@ -24,7 +24,7 @@ public class FormDefinition : EntityBase
     // پیش‌فرض PreAdmit تا ردیف‌های قدیمی و seed بدون تغییر رفتار بمانند
     public FormKind Kind { get; set; } = FormKind.PreAdmit;
     public FormOwnerScope OwnerScope { get; set; } = FormOwnerScope.Clinic;
-    /// <summary>فقط برای Scope=Specialist؛ فرم کلینیک null است.</summary>
+    /// <summary>فقط برای Scope=Specialist؛ فرم کلینیک null است — مسیر create جدید ممنوع است.</summary>
     public Guid? OwnerUserId { get; set; }
 
     /// <summary>JSON آرایهٔ کد تخصص پیشنهادی (مثلاً ["cardio"])؛ خالی/null = عمومی. فقط Clinical معنا دارد.</summary>
@@ -32,6 +32,18 @@ public class FormDefinition : EntityBase
 
     public ICollection<FormSection> Sections { get; set; } = new List<FormSection>();
     public ICollection<FormItem> Items { get; set; } = new List<FormItem>();
+}
+
+/// <summary>اشاره‌گر کانال Active/Preview برای یک Code منطقی در کلینیک.</summary>
+public class FormChannelPointer : EntityBase
+{
+    public Guid ClinicId { get; set; }
+    public FormKind Kind { get; set; }
+    public string Code { get; set; } = string.Empty;
+    public Guid? ActiveFormDefinitionId { get; set; }
+    public FormDefinition? ActiveFormDefinition { get; set; }
+    public Guid? PreviewFormDefinitionId { get; set; }
+    public FormDefinition? PreviewFormDefinition { get; set; }
 }
 
 public class FormSection : EntityBase
@@ -72,6 +84,8 @@ public class FormResponse : EntityBase
     public Guid FormId { get; set; }
     public FormDefinition Form { get; set; } = null!;
     public string FormCode { get; set; } = string.Empty;
+    /// <summary>نسخهٔ تعریف در لحظهٔ ذخیره — برای PDF/chart حتی پس از تعویض Active.</summary>
+    public int FormVersion { get; set; }
     public FormResponseStatus Status { get; set; } = FormResponseStatus.Draft;
     public DateTime? SubmittedAt { get; set; }
 
@@ -107,6 +121,10 @@ public class ClinicalVisit : EntityBase
     public Guid OpenedByUserId { get; set; }
     public DateTime OpenedAt { get; set; } = DateTime.UtcNow;
     public DateTime? ClosedAt { get; set; }
+
+    // UC-SPC-23 — لینک اختیاری به HisReception؛ اجبار نیست
+    public string? ExternalHisReceptionId { get; set; }
+    public string? HisInsuranceExternalId { get; set; }
 
     public ICollection<FormResponse> Responses { get; set; } = new List<FormResponse>();
 }

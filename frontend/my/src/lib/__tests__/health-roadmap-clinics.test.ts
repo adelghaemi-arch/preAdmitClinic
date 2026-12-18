@@ -172,3 +172,38 @@ describe("roadmapProgress + preAdmitPartialPct", () => {
     expect(preAdmitPartialPct(basePatient({ hasPortrait: true }))).toBe(8);
   });
 });
+
+describe("نوبت‌گذشته و راهنمای پذیرش", () => {
+  it("نوبت تاریخ گذشته پیام هماهنگی می‌دهد", () => {
+    const member = {
+      appointmentStatus: "auto_scheduled",
+      scheduledDate: "2020-01-01",
+      scheduledLabel: "۱ دی ۱۳۹۸",
+    } as ContractMember;
+    const stages = buildHealthRoadmap(basePatient({ intakeCompleted: true }), member, {
+      coordinationPhone: "02191000000",
+      todayIso: "2026-12-17",
+    });
+    const queue = stages.find((s) => s.id === "queue");
+    expect(queue?.state).toBe("active");
+    expect(queue?.note).toContain("گذشته");
+    expect(queue?.note).toContain("شماره هماهنگی");
+    expect(queue?.note).toMatch(/۰۲۱۹۱۰۰۰۰۰۰/);
+    expect(stages.find((s) => s.id === "visit")?.state).toBe("locked");
+  });
+
+  it("با نوبت معتبر و بدون ایستگاه روز → راهنمای پذیرش", () => {
+    const member = {
+      appointmentStatus: "auto_scheduled",
+      scheduledDate: "2099-06-01",
+      scheduledLabel: "۱۱ خرداد ۱۴۰۸",
+    } as ContractMember;
+    const stages = buildHealthRoadmap(basePatient({ intakeCompleted: true }), member, {
+      todayIso: "2026-12-17",
+    });
+    expect(stages.find((s) => s.id === "queue")?.state).toBe("done");
+    const visit = stages.find((s) => s.id === "visit");
+    expect(visit?.state).toBe("active");
+    expect(visit?.note).toContain("پذیرش");
+  });
+});

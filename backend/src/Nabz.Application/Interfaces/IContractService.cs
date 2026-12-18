@@ -42,7 +42,8 @@ public record ContractMemberDto(
     /// <summary>None | Draft | Submitted</summary>
     string FormStatus, bool IntakeCompleted,
     string? FatherName = null,
-    DateOnly? ScheduledVisitDate = null);
+    DateOnly? ScheduledVisitDate = null,
+    string AppointmentStatus = "unscheduled");
 
 public record PathwayRuleInput(
     string Title, string Gender, int? MinAge, int? MaxAge, string JobCategory, string PathwayCode, int Priority, Guid? LibraryPathwayId);
@@ -65,7 +66,9 @@ public record ImportMemberRequest(
     /// <summary>تاریخ مراجعه برنامه‌ای — اختیاری.</summary>
     DateOnly? ScheduledVisitDate = null,
     /// <summary>اگر کد مسیر معتبر قرارداد/کاتالوگ باشد مسیر override می‌شود؛ برچسب آزاد نادیده.</summary>
-    string? PathwayCodeOrGroup = null);
+    string? PathwayCodeOrGroup = null,
+    /// <summary>منبع رستر: excel | manual — پیش‌فرض manual.</summary>
+    string? Source = null);
 
 public record ImportMemberRowResult(string FirstName, string LastName, string NationalId, string Status, string? Reason);
 public record ImportMembersResult(int Imported, int Duplicates, int Rejected, IReadOnlyList<ImportMemberRowResult> Results);
@@ -133,7 +136,9 @@ public interface IContractService
     Task<HisPatientSyncResult> SyncMembersFromHisInsuranceAsync(Guid contractId, CancellationToken ct = default);
     /// <summary>فهرست staging بیماران بیمهٔ پیوندخوردهٔ قرارداد.</summary>
     Task<IReadOnlyList<HisPatientStagingDto>> ListHisPatientsAsync(Guid contractId, CancellationToken ct = default);
-    /// <summary>UC-ADM-35 — اعمال ردیف‌های staging کامل به رستر قرارداد.</summary>
+    /// <summary>UC-ADM-35 موج ۲ — چهار سطل reconciliation فایل‌اول در برابر staging HIS.</summary>
+    Task<HisReconciliationDto> GetHisReconciliationAsync(Guid contractId, CancellationToken ct = default);
+    /// <summary>UC-ADM-35 — فقط Enrich عضو موجود رستر از staging؛ ساخت عضو جدید از HIS ممنوع.</summary>
     Task<HisPatientApplyResult> ApplyHisPatientsAsync(
         Guid contractId, IReadOnlyList<Guid> stagingIds, CancellationToken ct = default);
 }
@@ -163,10 +168,50 @@ public record HisPatientStagingDto(
     string? DiscrepancyJson,
     DateTime? LastSyncedAt,
     DateTime? AppliedAt,
-    /// <summary>آیا با دادهٔ staging∪Person می‌توان Apply کرد</summary>
+    /// <summary>دادهٔ merged کامل است (نمایشی)؛ Enrich فقط برای MatchedMember</summary>
     bool IsApplyReady,
-    /// <summary>فیلدهای ناقص برای Apply / فعالیت</summary>
+    /// <summary>فیلدهای ناقص برای غنی‌سازی / فعالیت</summary>
     IReadOnlyList<string> MissingFields);
+
+/// <summary>سطر Matched در پنل reconciliation.</summary>
+public record HisReconMatchedRow(
+    Guid StagingId,
+    Guid MemberId,
+    string NationalId,
+    string FirstName,
+    string LastName,
+    string? DiscrepancyJson,
+    bool DataComplete,
+    IReadOnlyList<string> MissingFields);
+
+/// <summary>سطر فقط-HIS یا کدملی نامعتبر.</summary>
+public record HisReconStagingRow(
+    Guid StagingId,
+    string? NationalId,
+    string FirstName,
+    string LastName,
+    string? PhoneRaw,
+    string? GenderNabz,
+    string MatchStatus,
+    bool DataComplete,
+    IReadOnlyList<string> MissingFields);
+
+/// <summary>عضو رستر که در staging بیمه دیده نشد.</summary>
+public record HisReconRosterOnlyRow(
+    Guid MemberId,
+    string NationalId,
+    string FirstName,
+    string LastName);
+
+public record HisReconciliationDto(
+    int MatchedCount,
+    int HisOnlyCount,
+    int RosterOnlyCount,
+    int InvalidCount,
+    IReadOnlyList<HisReconMatchedRow> Matched,
+    IReadOnlyList<HisReconStagingRow> HisOnly,
+    IReadOnlyList<HisReconRosterOnlyRow> RosterOnly,
+    IReadOnlyList<HisReconStagingRow> Invalid);
 
 public record HisPatientSyncResult(
     int Upserted,
@@ -194,7 +239,11 @@ public record ContractFunnelStatsDto(
     /// <summary>اعضایی که پرسشنامه را شروع کرده‌اند (Draft / Abandoned با پیشرفت).</summary>
     int FormDraft,
     /// <summary>اعضایی که پیش‌پذیرش را تکمیل کرده‌اند.</summary>
-    int FormSubmitted);
+    int FormSubmitted,
+    /// <summary>موج ۷ — SMS ارسال‌شده بدون پیشرفت >۴۸س.</summary>
+    int SmsDelayedCount = 0,
+    /// <summary>موج ۷ — مرحلهٔ گیرکرده (رها/لینک باز قدیمی).</summary>
+    int StaleStageCount = 0);
 
 /// <summary>UC-ADM-26 — پاسخ submitted پرسشنامه برای خروجی PDF از قیف.</summary>
 public record MemberSubmittedFormDto(

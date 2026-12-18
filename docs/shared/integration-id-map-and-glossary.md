@@ -5,7 +5,7 @@
 */
 
 > **مسیر:** [مستندات — ایندکس](../README.md) › [Shared](README.md) › integration-id-map-and-glossary  
-> **بعدی:** [فهرست خروجی‌های درخواستی](integration-data-request-his-pacs.md) · [فقط تصویربرداری](integration-data-request-pacs-only.md)
+> **بعدی:** [فهرست خروجی‌های درخواستی](integration-data-request-his-pacs.md) · [فقط تصویربرداری](integration-data-request-pacs-only.md) · [تحلیل واقعی ویوها — نفس](integration-his-view-reality-map.md)
 
 # راهنمای کوتاه — برای تیم HIS / LIS / PACS
 
@@ -58,11 +58,19 @@
 | ExternalId + IsActive | upsert کاتالوگ؛ وضعیت هر sync بازنویسی |
 | Code اختیاری | کد اختصاصی طرف بیمارستان؛ جای شناسه را نمی‌گیرد |
 | پیوند قرارداد به ExternalId | اختیاری موقع ایجاد یا بعداً |
-| بدون پیوند | کار داخلی نفس OK؛ pull بیمارستانی قفل |
+| بدون پیوند | کار داخلی نفس OK؛ همگام بیمارستانی قفل |
 | مفاهیم انتخابی HIS | جدول `HisExternalValueMap` با `DomainKey` (`gender` / `marital_status` / `job_category` / `department` / …) → کد نفس |
 | فهرست‌های پایه (§۲…۱۲) | هر فهرست عنوان و SP جدا؛ تکرار ستون‌ها OK؛ فیلد اضافه اختیاری → مپ بعدی |
 | تاریخ تولد شمسی یا میلادی | هر دو اختیاری؛ اگر هر دو بود میلادی برای ذخیره ترجیح |
-| فید بیمار | فقط `HisPatientStaging`؛ Apply جدا با کدملی به `Person`/`ContractMember` |
+| **رستر قرارداد** | منبع حقیقت = **فایل اکسل (UC-ADM-04)**؛ HIS برای تطبیق کدملی و reconciliation — نه ساخت اولیهٔ رستر |
+| کلید تطبیق بیمار | `NationalNo` ↔ `Person.NationalId` (پس از نرمال اسکریپت) |
+| `ReceptionId` | دانهٔ **HisReception** (مراجعه)؛ جدا از شناسه پایدار بیمار و جدا از `ClinicalVisit` |
+| `ScheduledVisitDate` اکسل | نوبت برنامه‌ای قرارداد؛ ≠ `ReceptionDate` HIS |
+| آینهٔ HIS / staging | برای match و discrepancy؛ سطل‌های دو‌طرفه (فقط‌HIS / فقط‌نفس / matched / invalid) |
 | گیت فعالیت | تا موبایل+جنسیت+کدملی+نام کامل نباشد SMS/پذیرش ممنوع |
+| اسکریپت مپینگ | ارقام فارسی/عربی → ASCII؛ `ي`/`ك` → `ی`/`ک` قبل از کلید مپ/تطبیق — [reality-map §۷](integration-his-view-reality-map.md) |
+| وضعیت تحویل ویوها | [integration-his-view-reality-map.md](integration-his-view-reality-map.md) |
 
-`SchemaVersion: 2.1`
+> **موج ۱–۳:** خواندن HIS؛ reconciliation/Enrich؛ `HisReception` (UC-ADM-36). **آینده:** EMR/نتیجهٔ آزمایش.
+
+`SchemaVersion: 2.3`

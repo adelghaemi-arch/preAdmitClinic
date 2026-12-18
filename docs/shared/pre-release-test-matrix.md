@@ -114,14 +114,19 @@ flowchart LR
 | TC-SPC-01 | UC-SPC-01 | specialist | بیمار ثبت‌شده | ورود پزشک → فهرست | حداقل یک بیمار در لیست | |
 | TC-SPC-02 | UC-SPC-02 | specialist | چند بیمار | جستجو با نام/موبایل | فیلتر درست؛ بدون خطای کنسول | |
 | TC-SPC-03 | UC-SPC-03 | specialist | کد ملی شناخته‌شده | استعلام کد ملی | پرونده مرتبط برمی‌گردد / پیام مناسب اگر نبود | |
-| TC-SPC-04 | UC-SPC-04 | specialist | بیمار با intake | باز کردن پرونده | صفحهٔ chart بدون خطای API | |
+| TC-SPC-04 | UC-SPC-04 | specialist | بیمار با intake | باز کردن پرونده | نگاه سریع (حساسیت/دارو/سوابق) + اولویت بالینی؛ تب‌های ثانویه بدون کارت خالی؛ بدون «ویرایش اطلاعات» هویت | |
 | TC-SPC-05 | UC-SPC-05 | specialist | پاسخ submitted | مشاهده پاسخ‌های پیش‌پذیرش | فیلدها با ارسال مالک هم‌خوان | |
 | TC-SPC-06 | UC-SPC-06 | specialist | مدرک/عکس موجود | تب مدارک و عکس | فایل‌ها و عکس قابل مشاهده | |
-| TC-SPC-14 | UC-SPC-14 | specialist | قالب Published (+ ترجیحاً emr-basic-v2) + بیمار با/بدون visit | خلاصه پرونده → اجرا؛ چاپ از رندر؛ Admin پیش‌نمایش | رندر قطعی؛ clinical در Specialist پر/خالی؛ Admin بدون clinical؛ stub غیرفعال؛ Owner بدون اجرای قالب | |
+| TC-SPC-14 | UC-SPC-14 | specialist | قالب Published (+ ترجیحاً emr-basic-v2) + بیمار با/بدون visit | تب «گزارش EMR» → تهیه گزارش؛ letterhead هویت؛ جدول فارسی؛ چاپ بدون stub | رندر قطعی سند بالینی؛ clinical در Specialist پر/خالی؛ Admin بدون clinical؛ stub فقط روی صفحه؛ Owner بدون اجرا | |
 | TC-SPC-15 | UC-SPC-15 | specialist | visit باز + پاسخ draft/submit | باز کردن chart بیمار | `clinicalSummaries` و `openClinicalVisitId` در پاسخ chart | |
 | TC-SPC-16 | UC-SPC-16 | specialist | visit باز | اتمام ویزیت از clinical-forms؛ تلاش Save بعد از close | ClosedAt ست؛ Save رد؛ شروع ویزیت جدید visit جدا | |
+| TC-SPC-07 | UC-SPC-07 | specialist | — | تلاش create تعریف بالینی از UI/API | بدون تب طراحی؛ API 403 | |
 | TC-SPC-17 | UC-SPC-17 | specialist | — | nav مطب؛ باز کردن alias notes/complete | فقط dashboard + clinical-forms + records؛ هدایت به hub فرم بالینی | |
 | TC-SPC-21 | UC-SPC-21 | specialist | بیمار با visit باز + فرم در صف | پرونده → تکمیل فرم → پر کردن → مینیمایز → دیدن intake/گزارش → ادامه → ارسال | Draft قبل از مینیمایز؛ داک پایین پیدا؛ ادامه hydrate؛ پس از submit پنل بسته | |
+| TC-SPC-22 | UC-SPC-22 | specialist | بیمار با HisReception لینک‌شده | پرونده → تب بیمارستان | تاریخ/`ReceptionId`؛ خالی اگر همگام نشده؛ بدون دکمه sync | |
+| TC-SPC-23 | UC-SPC-23 | specialist | جلسه باز + timeline HIS | اتصال/قطع Reception به visit | فیلد لینک ست/پاک؛ بسته → خطا؛ Owner 403 | |
+| TC-SPC-26 | UC-SPC-26 | specialist | فرم ویزیت با select کوتاه + فیلد متن | انتخاب گزینه → کلیک دوباره؛ نوشتن هدف مراجعه → blur → باز کردن دوباره | بدون پاسخ؛ چیپ پیشنهاد همان مقدار | |
+| TC-SPC-27 | UC-SPC-27 | specialist | فرم بالینی چندبخشی | سوئیچ مرحله‌ای/یکجا؛ قبلی/بعدی؛ باز کردن دوباره | ترجیح حفظ؛ استپر فقط در مرحله‌ای | |
 
 ---
 
@@ -145,14 +150,42 @@ flowchart LR
 | TC-ADM-09 | UC-ADM-09 | admin | — | ایجاد/ویرایش فرم پیش‌پذیرش | فرم draft ذخیره | |
 | TC-ADM-10 | UC-ADM-10 | admin | فرم draft | انتشار فرم | فرم published برای owner | |
 | TC-ADM-11 | UC-ADM-11 | admin | فرم با چند آیتم | مرتب‌سازی آیتم‌ها | ترتیب جدید پایدار | |
-| TC-ADM-FORM-SEED | UC-ADM-19 | admin / API | استارت تازه + Seed | مشاهدهٔ فرم‌های کلینیک | دو فرم Published: `cancer_screening_male_v02` و `cancer_screening_female_v02`؛ `PREADMIT_V1` آرشیو/غایب از لیست فعال | |
+| TC-ADM-FORM-SEED | UC-ADM-19 | admin / API | استارت تازه + Seed | مشاهدهٔ فرم‌های کلینیک | دو فرم **Active**: `cancer_screening_male_v02` و `cancer_screening_female_v02`؛ `PREADMIT_V1` آرشیو/غایب از لیست Active | |
 | TC-ADM-FORM-VIS | UC-OWN-03 / UC-ADM-19 | owner | بیمار زن متأهل ≥۵۰ و مرد مجرد ۲۰ | باز کردن پرسشنامه | سوالات مشروط تاهل/سن طبق ماتریس؛ سوال نامرتبط دیده نمی‌شود؛ زیر ageMin رد | |
-| TC-ADM-FORM-PKG | UC-ADM-18 | admin | فرم‌های seeded | خروجی JSON و Excel → ورود مجدد | round-trip بدون خطا؛ تعداد فرم‌ها پایدار؛ قوانین visibility حفظ | |
+| TC-ADM-FORM-PKG | UC-ADM-18 | admin | فرم‌های seeded | خروجی JSON/Excel schemaVersion **3** → ورود مجدد | insert-only نسخهٔ جدید؛ channel Active/Preview؛ visibility حفظ | |
+| TC-ADM-FORM-CH | UC-ADM-45 | admin | فرم Published | Fork → Draft → Publish setActive؛ SetPreview | Owner فقط Active؛ Admin Preview؛ Published قفل | |
+| TC-ADM-FORM-JSON | UC-ADM-46 | admin | Draft فرم | Monaco JSON → پیش‌نمایش → اعمال | ساختار Draft عوض می‌شود؛ JSON نامعتبر اعمال نمی‌شود | |
+| TC-ADM-CLIN-PKG | UC-ADM-47 | admin | کاتالوگ بالینی | GET/POST `/api/clinical-forms/package` | round-trip Clinical بدون تداخل PreAdmit | |
 | TC-ADM-12 | UC-ADM-12 | admin | دادهٔ مانیتور | داشبورد کلیات/قیف؛ فیلتر شروع/تکمیل پرسشنامه | FormDraft/FormSubmitted و badge پیشرفت منطقی | |
 | TC-ADM-13 | UC-ADM-13 | admin | پرونده موجود | مشاهده پرونده از مانیتور | وضعیت پیش‌پذیرش درست | |
 | TC-ADM-26 | UC-ADM-26 | admin | عضو با پرسشنامه Submitted | دکمه PDF → مودال → دانلود از API | PDF وکتور Chromium؛ عنوان کلینیک؛ بدون همکار سازمانی؛ متن قابل‌جستجو؛ بدون LinkedPatient خطا | |
+| TC-ADM-27 | UC-ADM-27 | admin / platform | لاگین ادمین کلینیک یا کل | فرم‌ساز بالینی کلینیک → ذخیره + Publish | فرم Clinic در صف پزشک؛ Specialist بدون mutate | |
 | TC-ADM-28 | UC-ADM-28 | admin | لاگین ادمین | `report-templates` → ذخیره Draft با JSON معتبر | قالب در فهرست؛ منبع غیرمجاز رد | |
 | TC-ADM-29 | UC-ADM-29 | admin | قالب Draft | انتشار قالب | Status=Published؛ پزشک در کمبو اجرا می‌بیند | |
+| TC-ADM-32 | UC-ADM-32 | admin / platform | env با/بدون HisHospital | همگام کاتالوگ بیمه | کاتالوگ ExternalId؛ بدون نوشتن روی HIS | |
+| TC-ADM-34 | UC-ADM-34 | admin / platform | کاتالوگ بیمه | پیوند قرارداد به بیمه | HisInsuranceExternalId ست؛ Owner روی mutate 403 | |
+| TC-ADM-33 | UC-ADM-33 | admin / platform | قرارداد پیوندخورده | همگام بیماران → staging | staging upsert؛ عضو رستر ساخته نمی‌شود | |
+| TC-ADM-35 | UC-ADM-35 | admin / platform | رستر فایل + staging | نمایش چهارسطل؛ غنی‌سازی Matched | Enrich فقط عضو موجود؛ HisOnly بدون ساخت خودکار؛ Source حفظ | |
+| TC-ADM-36 | UC-ADM-36 | admin / platform | قرارداد پیوندخورده | همگام مراجعات ۱۲ماه + فهرست | چند ReceptionId per NID؛ بدون ساخت عضو؛ Owner 403 | |
+| TC-ADM-37 | UC-ADM-37 | admin / platform | عضو با/بدون بیمار لینک | مودال ویرایش → بلوک مراجعات | فقط‌خواندنی؛ خالی بدون همگام؛ Owner 403 روی API پرونده | |
+| TC-ADM-38 | UC-ADM-38 | admin / platform | کلینیک با seed/SQL کاتالوگ | همگام کاتالوگ + list per kind | upsert؛ برچسب درجه/گروه؛ Owner 403 | |
+| TC-ADM-39 | UC-ADM-39 | admin / platform · specialist نمایش | ReceptionId + seed نتیجه | sync نتیجه + تب بیمارستان | seed upsert؛ SQL بدون ویو خالی+Warning؛ بدون ادعای زنده | |
+| TC-ADM-40 | UC-ADM-40 | admin / platform | قرارداد | upsert سقف روز | cap ذخیره؛ Owner 403 | |
+| TC-ADM-41 | UC-ADM-41 | admin / platform | اعضا unscheduled + سقف | پین + auto-schedule | pinned حفظ؛ auto تا cap | |
+| TC-ADM-42 | UC-ADM-42 | admin / platform | عضو admitted + pathway | ensure-day-visit | اولین waiting؛ idempotent | |
+| TC-OWN-15 | UC-OWN-15 | owner | ایستگاه waiting | check-in | checked_in؛ بدون reorder | |
+| TC-SPC-24 | UC-SPC-24 | specialist | ایستگاه checked_in | call | in_progress؛ Owner روی call 403 | |
+| TC-OWN-16 | UC-OWN-16 | owner | fraudWatch روشن | رضایت کوتاه → عکس | بدون رضایت فریم دوره‌ای شروع نمی‌شود | |
+| TC-SPC-25 | UC-SPC-25 | specialist | پرونده با حساسیت | نگاه سریع | خلاصه ریسک بدون تشخیص | |
+| TC-ADM-43 | UC-ADM-43 | admin | SMS قدیمی بدون پیشرفت | تب قیف | هشدار تأخیر | |
+| TC-ADM-44 | UC-ADM-44 | specialist/admin | بدون فید PACS | GET pacs/studies | خالی امن | |
+| TC-CMP-01 | UC-CMP-01 | companion | فلگ روشن | نقش همراه + نوتیف فراخوان | فقط‌خواندنی؛ بدون SMS آزاد | |
+| TC-W7-OPS | V3 skeleton | reception | V3_OPS_SKELETON و writable خاموش | سوئیچر + room-queue | بنر اسکلت؛ بدون reorder | |
+| TC-W8-RCP-03 | UC-RCP-03 | admin / platform | عضو فعال قرارداد | پذیرش روز + QR | itinerary؛ Owner 403 روی checkin-new | |
+| TC-W8-RCP-05 | UC-RCP-05 | admin / platform | itinerary امروز | reorder-stations | stepOrder عوض؛ Guid | |
+| TC-W8-RCP-07 | UC-RCP-07 | admin / platform | بیمار روز | assign-doctor-room | ایستگاه waiting | |
+| TC-W9-CMP-02 | UC-CMP-02 · OWN-17 | owner / همراه | QR+کدملی | POST companion-links + list mine | لینک ذخیره؛ تکراری رد | |
+| TC-W9-CMP-07 | UC-CMP-07 | همراه manage | ایستگاه waiting | check-in Guid | checked_in؛ follow 400 | |
 | TC-ADM-14 | UC-ADM-14 | platform | env غیر-prod | ریست فکتوری پلتفرم با OTP (یا re-seed سرور) | قفل در production؛ DB+آپلود به حالت seed؛ UI ادمین کلینیک دکمهٔ ریست mock ندارد | |
 | TC-ADM-15 | UC-ADM-15 | admin | کاربران seed | فهرست کاربران کلینیک | کاربران Platform در لیست **نیستند** | |
 | TC-ADM-16 | UC-ADM-16 | admin | — | ایجاد کاربر specialist/admin | نقش Platform قابل انتصاب نیست | |
@@ -194,6 +227,7 @@ flowchart LR
 | TC-PLT-12 | UC-PLT-12 | platform | — | سلامت فنی UI | صفحه بدون خطا لود می‌شود | |
 | TC-PLT-13 | UC-PLT-13 | platform | `09133752696` + OTP | ریست فکتوری از تنظیمات | DB+uploads پاک؛ seed؛ ادمین کل دوباره لاگین؛ یک‌بار DROP قبل از اولین بیلد اسکواش | |
 | TC-PLT-17 | UC-PLT-17 | platform | کاربر غیر Platform | تکرار مصنوعی همان API تا hard؛ بررسی فهرست و تعلیق | حساب معلق؛ ردیف در api-abuse؛ SMS فقط اگر FixedOtp خالی و قالب ست باشد | |
+| TC-ADM-48 | UC-ADM-48 / UC-PLT-19 | admin / platform | IntakeCompleted بدون Submitted | باز کردن chart یا intake-status؛ زنگ هدر | اعلان StaffNotice؛ acknowledge پاک می‌کند | |
 | TC-PLT-18 | UC-PLT-18 | هر نقش لاگین | هدر اپ | الف+ / الف−؛ رفرش صفحه | مقیاس می‌ماند؛ `fontScale` در me | |
 
 ---

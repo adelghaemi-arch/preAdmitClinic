@@ -1,7 +1,7 @@
 /*
  File: frontend/my/src/components/ReceptionProfile.tsx
- Description: میز پذیرش — lookup، پذیرش، صف اتاق‌ها، اعلان با نمایش ارقام فارسی
- Parent Dependencies: lib/persian.ts, lib/client-db.ts, components/IranDigitField.tsx
+ Description: میز پذیرش — نام/نام‌خانوادگی جدا، lookup، صف، اعلان
+ Parent Dependencies: lib/persian.ts, person-identity, IranDigitField
  */
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { AppInput, AppTextarea } from "@/components/AppInput";
@@ -31,10 +31,35 @@ import { QrCodeVisual } from "./QrCodeVisual";
 import { RoomQueueBoard, sortRoomQueue, type RoomQueueEntry } from "./RoomQueueBoard";
 import { PatientDirectoryDialog, type DirectoryResult } from "./PatientDirectoryDialog";
 import { IranDigitField } from "@/components/IranDigitField";
-import { normalizeMobile } from "@/lib/person-identity";
-import { normalizeNationalId, normalizeText, roomStaffDisplay } from "@/lib/workspace";
+import { displayFullName, normalizeMobile, splitPersonName } from "@/lib/person-identity";
+import {
+  normalizeNationalId,
+  normalizeText,
+  roomStaffDisplay,
+  V3_OPS_SKELETON,
+  V3_OPS_WRITABLE,
+} from "@/lib/workspace";
 import { apiFetch } from "@/lib/api/http";
 import { guidToNumericId } from "@/lib/api/roles";
+import { fetchPatientDayVisits } from "@/lib/api/day-visits";
+import { mapDayVisitToStation } from "@/lib/day-visit-map";
+import type { VisitStationDto } from "@/types/clinic";
+import {
+  contractsForClinicFilter,
+  filterPatientsForReception,
+  isIdSelected,
+  loadReceptionQueueFilters,
+  saveReceptionQueueFilters,
+  toggleIdInFilter,
+  type ReceptionQueueFilters,
+} from "@/lib/reception-queue-filters";
+import {
+  checkupFormLabel,
+  loadReceptionTodayOnly,
+  nextStageLabel,
+  saveReceptionTodayOnly,
+  stationProgress,
+} from "@/lib/reception-progress";
 
 const NOT_IN_CONTRACT_MSG =
   "کد ملی شما در هیچ قراردادی یافت نشد. لطفا با سازمان خود جهت ثبت اطلاعات تماس حاصل فرمایید.";
@@ -66,10 +91,18 @@ export function ReceptionProfile({
 }: ReceptionProfileProps) {
   const [section, setLocalSection] = useState<ReceptionSection>(initialSection);
   const setSection = (next: ReceptionSection) => { setLocalSection(next); onSectionChange?.(next); };
-  const [flowViewMode, setFlowViewMode] = useState<"kanban" | "table">("kanban");
+  const [flowViewMode, setFlowViewMode] = useState<"kanban" | "table">("table");
+  const [todayOnly, setTodayOnly] = useState(() => loadReceptionTodayOnly());
+  const setTodayOnlyPersist = (next: boolean) => {
+    setTodayOnly(next);
+    saveReceptionTodayOnly(next);
+  };
+  /** ایستگاه‌های امروز به‌ازای patient.serverId */
+  const [stationsByServerId, setStationsByServerId] = useState<Record<string, VisitStationDto[]>>({});
 
-  // Check-in form state
-  const [fullName, setFullName] = useState("");
+  // Check-in form state — نام و نام‌خانوادگی همیشه جدا
+  const [firstName, setFirstName] = useState("");
+  const [lastName, setLastName] = useState("");
   const [nationalId, setNationalId] = useState("");
   const [age, setAge] = useState("۴۵");
   const [gender, setGender] = useState("");
@@ -129,6 +162,95 @@ export function ReceptionProfile({
       selectedPatientId
   );
   const [queueSavedBanner, setQueueSavedBanner] = useState("");
+  const [queueFilters, setQueueFilters] = useState<ReceptionQueueFilters>(() =>
+    loadReceptionQueueFilters()
+  );
+  const setQueueFiltersPersist = (next: ReceptionQueueFilters) => {
+    setQueueFilters(next);
+    saveReceptionQueueFilters(next);
+  };
+  const clinicOptions = snapshot.platform.clinics;
+  const clinicIdsAll = useMemo(() => clinicOptions.map((c) => c.id), [clinicOptions]);
+  const contractOptions = useMemo(
+    () =>
+      contractsForClinicFilter(snapshot.contracts, snapshot.patients, queueFilters.clinicIds).filter(
+        (c) => c.status === "active"
+      ),
+    [snapshot.contracts, snapshot.patients, queueFilters.clinicIds]
+  );
+  const contractIdsAll = useMemo(
+    () => contractOptions.map((c) => String(c.serverId || c.id)),
+    [contractOptions]
+  );
+  const baseFilteredPatients = useMemo(
+    () => filterPatientsForReception(snapshot.patients, queueFilters, snapshot),
+    [snapshot, queueFilters]
+  );
+  const enrichedPatients = useMemo(
+    () =>
+      baseFilteredPatients.map((p) => {
+        const sid = p.serverId?.trim();
+        if (!sid) return p;
+        const stations = stationsByServerId[sid];
+        return stations ? { ...p, stations } : p;
+      }),
+    [baseFilteredPatients, stationsByServerId]
+  );
+  const filteredPatients = useMemo(() => {
+    if (!todayOnly) return enrichedPatients;
+    return enrichedPatients.filter((p) => (p.stations?.length ?? 0) > 0);
+  }, [enrichedPatients, todayOnly]);
+  const stationsHydrating = useMemo(
+    () =>
+      baseFilteredPatients.some(
+        (p) => Boolean(p.serverId?.trim()) && !(p.serverId!.trim() in stationsByServerId)
+      ),
+    [baseFilteredPatients, stationsByServerId]
+  );
+
+  // بارگذاری ایستگاه‌های امروز — صف همزمان محدود
+  useEffect(() => {
+    if (!V3_OPS_WRITABLE) return;
+    const targets = baseFilteredPatients
+      .map((p) => p.serverId?.trim())
+      .filter((id): id is string => Boolean(id));
+    if (targets.length === 0) return;
+    let cancelled = false;
+    const concurrency = 12;
+    let cursor = 0;
+
+    const runOne = async (sid: string) => {
+      const patient = baseFilteredPatients.find((p) => p.serverId === sid);
+      if (!patient) return;
+      try {
+        const rows = await fetchPatientDayVisits(sid);
+        if (cancelled) return;
+        const mapped = rows.map((r) => mapDayVisitToStation(r, patient.id));
+        setStationsByServerId((prev) =>
+          prev[sid] && prev[sid]!.length === mapped.length && mapped.every((m, i) => m.serverId === prev[sid]![i]?.serverId && m.status === prev[sid]![i]?.status)
+            ? prev
+            : { ...prev, [sid]: mapped }
+        );
+      } catch {
+        if (!cancelled) {
+          setStationsByServerId((prev) => (prev[sid] ? prev : { ...prev, [sid]: [] }));
+        }
+      }
+    };
+
+    const workers = Array.from({ length: Math.min(concurrency, targets.length) }, async () => {
+      while (!cancelled) {
+        const i = cursor++;
+        if (i >= targets.length) break;
+        await runOne(targets[i]!);
+      }
+    });
+    void Promise.all(workers);
+    return () => {
+      cancelled = true;
+    };
+  }, [baseFilteredPatients]);
+
   const specialistRooms = useMemo(
     () => snapshot.rooms.filter((r) => r.category === "specialist"),
     [snapshot.rooms]
@@ -154,7 +276,7 @@ export function ReceptionProfile({
     for (const rm of snapshot.rooms) {
       map.set(rm.code, { activePatients: [], totalWaitMins: 0 });
     }
-    for (const p of snapshot.patients) {
+    for (const p of filteredPatients) {
       for (const s of p.stations) {
         if (
           s.status === "waiting" ||
@@ -170,7 +292,7 @@ export function ReceptionProfile({
       }
     }
     return map;
-  }, [snapshot.rooms, snapshot.patients]);
+  }, [snapshot.rooms, filteredPatients]);
 
   const handleSelectPathway = (pathwayId: number) => {
     setSelectedPathwayId(pathwayId);
@@ -192,7 +314,11 @@ export function ReceptionProfile({
     const id = normalizeNationalId(result.nationalId);
     setLookupId(id);
     setNationalId(id);
-    setFullName(result.patient.fullName);
+    {
+      const parts = splitPersonName(result.patient.fullName);
+      setFirstName(parts.firstName);
+      setLastName(parts.lastName);
+    }
     setAge(String(result.patient.age));
     setGender(result.patient.gender);
     setPhone(result.patient.phone);
@@ -234,7 +360,7 @@ export function ReceptionProfile({
         setLookup({ found: false, inContract: false, blocked: true, error: msg });
         setLookupError(msg);
         setNationalId(id);
-        setFullName(""); setAge("۴۵"); setGender(""); setPhone("");
+        setFirstName(""); setLastName(""); setAge("۴۵"); setGender(""); setPhone("");
         setIssuedQrPatient(null);
         return;
       }
@@ -262,13 +388,15 @@ export function ReceptionProfile({
       setLookup(mapped);
       setNationalId(id);
       if (mapped.found && mapped.patient) {
-        setFullName(mapped.patient.fullName);
+        const parts = splitPersonName(mapped.patient.fullName);
+        setFirstName(parts.firstName);
+        setLastName(parts.lastName);
         setAge(String(mapped.patient.age || 45));
         setGender(mapped.patient.gender);
         setPhone(mapped.patient.phone);
       } else {
         // عضو قرارداد است ولی هنوز بیمار کلینیک نیست — پذیرش از مسیر قرارداد
-        setFullName(""); setAge("۴۵"); setGender(""); setPhone("");
+        setFirstName(""); setLastName(""); setAge("۴۵"); setGender(""); setPhone("");
         setLookupError("این کد ملی در قرارداد هست؛ پذیرش از مسیر «پذیرش به کلینیک» در قرارداد سازمانی انجام شود.");
       }
       setIssuedQrPatient(null);
@@ -286,7 +414,18 @@ export function ReceptionProfile({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [lookupId]);
 
-  const resetAdmission = () => { lookupVersion.current++; setLookup(null); setLookupId(""); setNationalId(""); setFullName(""); setPhone(""); setAge("۴۵"); setGender(""); setLookupError(""); };
+  const resetAdmission = () => {
+    lookupVersion.current++;
+    setLookup(null);
+    setLookupId("");
+    setNationalId("");
+    setFirstName("");
+    setLastName("");
+    setPhone("");
+    setAge("۴۵");
+    setGender("");
+    setLookupError("");
+  };
 
   const handleCheckinSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -302,9 +441,17 @@ export function ReceptionProfile({
     const pkg = snapshot.pathways.find((p) => p.id === selectedPathwayId);
     const numericAge = Number(toLatinDigits(age)) || 42;
 
-    const cleanName = fullName.trim();
+    const cleanFirst = firstName.trim();
+    const cleanLast = lastName.trim();
+    if (cleanFirst.length < 2 || cleanLast.length < 2) {
+      setLookupError("نام و نام‌خانوادگی را جدا و کامل وارد کنید.");
+      return;
+    }
+    const cleanName = displayFullName(cleanFirst, cleanLast);
     const result = await onAction({
       action: "CHECKIN_NEW_PATIENT",
+      firstName: cleanFirst,
+      lastName: cleanLast,
       fullName: cleanName,
       nationalId: nationalId.trim(),
       age: numericAge,
@@ -325,16 +472,46 @@ export function ReceptionProfile({
         qrToken: result.qrToken,
         pathway: pkg ? pkg.title : "مسیر اختصاصی روزانه",
       });
-      setFullName("");
+      setFirstName("");
+      setLastName("");
       setNationalId("");
       setLookup(null);
       setLookupId("");
     }
   };
 
-  const queueTargetPatient =
+  const queueTargetBase =
+    filteredPatients.find((p) => p.id === queuePatientId) ??
+    filteredPatients[0] ??
     snapshot.patients.find((p) => p.id === queuePatientId) ??
     snapshot.patients[0];
+
+  // UC-RCP-05 — ایستگاه‌های روز از API (نه stations خالی snapshot)
+  const [dayStationsOverlay, setDayStationsOverlay] = useState<VisitStationDto[]>([]);
+  useEffect(() => {
+    const sid = queueTargetBase?.serverId;
+    if (!V3_OPS_WRITABLE || !sid) {
+      setDayStationsOverlay([]);
+      return;
+    }
+    let cancelled = false;
+    void fetchPatientDayVisits(sid)
+      .then((rows) => {
+        if (!cancelled) setDayStationsOverlay(rows.map((r) => mapDayVisitToStation(r, queueTargetBase!.id)));
+      })
+      .catch(() => {
+        if (!cancelled) setDayStationsOverlay([]);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [queueTargetBase?.serverId, queueTargetBase?.id, snapshot.patients]);
+
+  const queueTargetPatient: PatientFullDto | undefined = useMemo(() => {
+    if (!queueTargetBase) return undefined;
+    if (dayStationsOverlay.length === 0) return queueTargetBase;
+    return { ...queueTargetBase, stations: dayStationsOverlay };
+  }, [queueTargetBase, dayStationsOverlay]);
 
   const handleMoveStationOrder = async (
     patient: PatientFullDto,
@@ -356,12 +533,36 @@ export function ReceptionProfile({
     await onAction({
       action: "REORDER_PATIENT_QUEUE",
       patientId: patient.id,
-      orderedStationIds: reordered.map((s) => s.id),
+      patientServerId: patient.serverId,
+      orderedStationIds: reordered.map((s) => s.serverId ?? s.id),
     });
+    if (patient.serverId) {
+      const rows = await fetchPatientDayVisits(patient.serverId);
+      const mapped = rows.map((r) => mapDayVisitToStation(r, patient.id));
+      setDayStationsOverlay(mapped);
+      setStationsByServerId((prev) => ({ ...prev, [patient.serverId!]: mapped }));
+    }
 
     setQueueSavedBanner(
-      `ترتیب ایستگاه‌های «${patient.fullName}» جابه‌جا شد و اعلان هدایت جدید روی پرونده سلامتجو ارسال گردید.`
+      `ترتیب ایستگاه‌های «${patient.fullName}» جابه‌جا شد.`
     );
+    setTimeout(() => setQueueSavedBanner(""), 4500);
+  };
+
+  const handleCompleteStation = async (patient: PatientFullDto, station: VisitStationDto) => {
+    const stationServerId = station.serverId?.trim();
+    if (!stationServerId || !patient.serverId) return;
+    await onAction({
+      action: "COMPLETE_DAY_STATION",
+      stationServerId,
+      patientId: patient.id,
+      patientServerId: patient.serverId,
+    });
+    const rows = await fetchPatientDayVisits(patient.serverId);
+    const mapped = rows.map((r) => mapDayVisitToStation(r, patient.id));
+    setDayStationsOverlay(mapped);
+    setStationsByServerId((prev) => ({ ...prev, [patient.serverId!]: mapped }));
+    setQueueSavedBanner(`«${station.roomName}» برای «${patient.fullName}» انجام‌شده ثبت شد.`);
     setTimeout(() => setQueueSavedBanner(""), 4500);
   };
 
@@ -395,8 +596,15 @@ export function ReceptionProfile({
     await onAction({
       action: "REORDER_PATIENT_QUEUE",
       patientId: patient.id,
-      orderedStationIds: reordered.map((s) => s.id),
+      patientServerId: patient.serverId,
+      orderedStationIds: reordered.map((s) => s.serverId ?? s.id),
     });
+    if (patient.serverId) {
+      const rows = await fetchPatientDayVisits(patient.serverId);
+      const mapped = rows.map((r) => mapDayVisitToStation(r, patient.id));
+      setDayStationsOverlay(mapped);
+      setStationsByServerId((prev) => ({ ...prev, [patient.serverId!]: mapped }));
+    }
 
     setQueueSavedBanner(
       `پیشنهاد هوشمند اجرا شد: «${patient.fullName}» به دلیل شلوغی صف فعلی به «${promoted.roomName}» هدایت شد.`
@@ -411,6 +619,7 @@ export function ReceptionProfile({
       await onAction({
         action: "ASSIGN_TO_DOCTOR_ROOM",
         patientId: queueTargetPatient.id,
+        patientServerId: queueTargetPatient.serverId,
         roomCode: assignRoomCode,
         senderName: "پذیرش کلینیک",
       });
@@ -442,8 +651,121 @@ export function ReceptionProfile({
 
   return (
     <div className="module-content space-y-5">
-      {/* Right-hand RTL Desktop Sidebar */}
-      
+      {V3_OPS_SKELETON && !V3_OPS_WRITABLE && (
+        <div className="rounded-xl border border-amber-300 bg-amber-50 px-3.5 py-2.5 text-xs font-semibold text-amber-950">
+          اسکلت عملیات — نه محصول کامل. صف فقط‌خواندنی؛ بدون reorder / پذیرش عملیاتی.
+        </div>
+      )}
+      {V3_OPS_WRITABLE && (
+        <div className="rounded-xl border border-teal-200 bg-teal-50 px-3.5 py-2.5 text-xs font-semibold text-teal-950">
+          پذیرش روز فعال است: می‌توانید عضو قرارداد را برای امروز پذیرش کنید و ترتیب ایستگاه‌هایش را ببینید یا عوض کنید. بستن کامل مراجعه و بخش پاراکلینیک جداگانه در نسخهٔ بعد می‌آید.
+        </div>
+      )}
+
+      {(section === "flow" || section === "queue") && (
+        <div className="space-y-2 rounded-2xl border border-slate-200 bg-white p-3 shadow-2xs">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <p className="text-[11px] font-extrabold text-slate-800">فیلتر صف (همین تب؛ تا خروج می‌ماند)</p>
+            <button
+              type="button"
+              className="text-[10px] font-bold text-teal-700 hover:underline"
+              onClick={() =>
+                setQueueFiltersPersist({ clinicIds: "all", contractIds: "all" })
+              }
+            >
+              همه کلینیک‌ها و قراردادها
+            </button>
+          </div>
+          <div className="flex flex-wrap gap-1.5">
+            <span className="w-full text-[10px] font-bold text-slate-500">کلینیک</span>
+            <button
+              type="button"
+              onClick={() =>
+                setQueueFiltersPersist({ ...queueFilters, clinicIds: "all", contractIds: "all" })
+              }
+              className={`rounded-lg px-2 py-1 text-[10px] font-bold ring-1 ${
+                queueFilters.clinicIds === "all"
+                  ? "bg-teal-50 text-teal-900 ring-teal-200"
+                  : "bg-slate-50 text-slate-600 ring-slate-200"
+              }`}
+            >
+              همه
+            </button>
+            {clinicOptions.map((c) => (
+              <button
+                key={c.id}
+                type="button"
+                onClick={() =>
+                  setQueueFiltersPersist({
+                    clinicIds: toggleIdInFilter(queueFilters.clinicIds, c.id, clinicIdsAll),
+                    contractIds: "all",
+                  })
+                }
+                className={`rounded-lg px-2 py-1 text-[10px] font-bold ring-1 ${
+                  isIdSelected(queueFilters.clinicIds, c.id)
+                    ? "bg-teal-50 text-teal-900 ring-teal-200"
+                    : "bg-slate-50 text-slate-600 ring-slate-200"
+                }`}
+              >
+                {c.name}
+              </button>
+            ))}
+          </div>
+          <div className="flex flex-wrap gap-1.5">
+            <span className="w-full text-[10px] font-bold text-slate-500">قرارداد</span>
+            <button
+              type="button"
+              onClick={() => setQueueFiltersPersist({ ...queueFilters, contractIds: "all" })}
+              className={`rounded-lg px-2 py-1 text-[10px] font-bold ring-1 ${
+                queueFilters.contractIds === "all"
+                  ? "bg-sky-50 text-sky-900 ring-sky-200"
+                  : "bg-slate-50 text-slate-600 ring-slate-200"
+              }`}
+            >
+              همه
+            </button>
+            {contractOptions.map((c) => {
+              const cid = String(c.serverId || c.id);
+              return (
+                <button
+                  key={cid}
+                  type="button"
+                  onClick={() =>
+                    setQueueFiltersPersist({
+                      ...queueFilters,
+                      contractIds: toggleIdInFilter(queueFilters.contractIds, cid, contractIdsAll),
+                    })
+                  }
+                  className={`rounded-lg px-2 py-1 text-[10px] font-bold ring-1 ${
+                    isIdSelected(queueFilters.contractIds, cid)
+                      ? "bg-sky-50 text-sky-900 ring-sky-200"
+                      : "bg-slate-50 text-slate-600 ring-slate-200"
+                  }`}
+                >
+                  {c.organizationName || c.title || c.code}
+                </button>
+              );
+            })}
+            {contractOptions.length === 0 ? (
+              <span className="text-[10px] text-slate-400">قرارداد فعالی در این فیلتر نیست</span>
+            ) : null}
+          </div>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <label className="inline-flex cursor-pointer items-center gap-2 text-[11px] font-bold text-slate-800">
+              <input
+                type="checkbox"
+                className="h-3.5 w-3.5 rounded border-slate-300 text-teal-600"
+                checked={todayOnly}
+                onChange={(e) => setTodayOnlyPersist(e.target.checked)}
+              />
+              فقط امروزی‌ها (مسیر مراجعه امروز)
+            </label>
+            <p className="text-[10px] text-slate-500">
+              {toFaDigits(filteredPatients.length)} از {toFaDigits(snapshot.patients.length)} سلامتجو در فیلتر
+            </p>
+          </div>
+        </div>
+      )}
 
       {/* Main Desktop Workspace */}
       <section className="min-w-0 space-y-5">
@@ -453,11 +775,10 @@ export function ReceptionProfile({
             <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-slate-200 bg-white p-4 shadow-2xs">
               <div>
                 <h1 className="text-lg font-extrabold text-slate-900">
-                  داشبورد جریان لحظه‌ای سلامتجویان در کلینیک (Live Flow Board)
+                  پیشرفت مراجعه و هماهنگی پذیرش
                 </h1>
                 <p className="mt-0.5 text-xs text-slate-500">
-                  مشاهده زنده موقعیت هر سلامتجو، وضعیت حضور پشت درب و زمان صرف‌شده در
-                  هر ایستگاه
+                  وضعیت فرم چکاپ، چند مرحله از مسیر امروز رفته شده، و مرحله بعد — با امکان جابه‌جایی یا ثبت انجام‌شده
                 </p>
               </div>
 
@@ -494,7 +815,7 @@ export function ReceptionProfile({
             {flowViewMode === "kanban" ? (
               <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
                 {snapshot.rooms.map((rm) => {
-                  const patientsHere = snapshot.patients
+                  const patientsHere = filteredPatients
                     .map((p) => {
                       const activeSt = p.stations.find(
                         (s) =>
@@ -648,102 +969,126 @@ export function ReceptionProfile({
                 })}
               </div>
             ) : (
-              /* Live Patient Matrix Table */
+              /* جدول پیشرفت پذیرش */
               <div className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xs">
                 <div className="overflow-x-auto">
                   <table className="w-full text-right text-xs">
                     <thead className="border-b border-slate-200 bg-slate-50 text-slate-600">
                       <tr>
-                        <th className="px-4 py-3 font-bold">نام سلامتجو / QR</th>
-                        <th className="px-4 py-3 font-bold">پکیج درمانی</th>
-                        <th className="px-4 py-3 font-bold">ایستگاه فعلی</th>
-                        <th className="px-4 py-3 font-bold">زمان در ایستگاه</th>
-                        <th className="px-4 py-3 font-bold">مسیر کامل امروز</th>
+                        <th className="px-4 py-3 font-bold">نام</th>
+                        <th className="px-4 py-3 font-bold">فرم چکاپ</th>
+                        <th className="px-4 py-3 font-bold">پیشرفت</th>
+                        <th className="px-4 py-3 font-bold">مرحله بعد / فعلی</th>
                         <th className="px-4 py-3 font-bold">عملیات سریع</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-slate-100">
-                      {snapshot.patients.map((p) => {
-                        const curr = p.stations.find(
-                          (s) =>
-                            s.status === "in_progress" ||
-                            s.status === "checked_in" ||
-                            s.status === "waiting"
-                        );
-                        return (
-                          <tr key={p.id} className="hover:bg-slate-50/70">
-                            <td className="px-4 py-3">
-                              <div className="font-extrabold text-slate-900">
-                                {p.fullName}
-                              </div>
-                              <div
-                                dir="ltr"
-                                className="inline-block font-mono text-[11px] text-sky-700"
-                              >
-                                {p.qrToken}
-                              </div>
-                            </td>
-                            <td className="px-4 py-3 text-slate-700">
-                              {p.pathwayTitle}
-                            </td>
-                            <td className="px-4 py-3">
-                              {curr ? (
-                                <span className="inline-flex items-center gap-1 rounded-full bg-sky-100 px-2.5 py-1 font-bold text-sky-800">
-                                  {curr.roomName}
+                      {filteredPatients.length === 0 ? (
+                        <tr>
+                          <td colSpan={5} className="px-4 py-8 text-center text-slate-400">
+                            {stationsHydrating
+                              ? "در حال بارگذاری مسیر امروز…"
+                              : todayOnly
+                                ? "برای امروز هنوز مسیری ثبت نشده؛ تیک «فقط امروزی‌ها» را بردارید یا پذیرش روز انجام دهید."
+                                : "سلامتجویی در این فیلتر نیست."}
+                          </td>
+                        </tr>
+                      ) : (
+                        filteredPatients.map((p) => {
+                          const checkup = checkupFormLabel(p, snapshot.contracts);
+                          const prog = stationProgress(p.stations ?? []);
+                          const stage = nextStageLabel(p.stations ?? []);
+                          const active = prog.current;
+                          const activeIdx = active
+                            ? p.stations.findIndex((s) => s.id === active.id)
+                            : -1;
+                          return (
+                            <tr key={p.serverId || p.id} className="hover:bg-slate-50/70">
+                              <td className="px-4 py-3">
+                                <div className="font-extrabold text-slate-900">{p.fullName}</div>
+                                <div className="mt-0.5 font-mono text-[11px] text-slate-500" dir="ltr">
+                                  {toFaDigits(p.phone || "—")}
+                                </div>
+                              </td>
+                              <td className="px-4 py-3">
+                                <span
+                                  className={`inline-flex rounded-full px-2.5 py-1 text-[10px] font-bold ${
+                                    checkup === "انجام‌شده"
+                                      ? "bg-emerald-100 text-emerald-800"
+                                      : checkup === "ناتمام"
+                                        ? "bg-amber-100 text-amber-900"
+                                        : "bg-slate-100 text-slate-600"
+                                  }`}
+                                >
+                                  {checkup}
                                 </span>
-                              ) : (
-                                <span className="inline-flex items-center gap-1 rounded-full bg-emerald-100 px-2.5 py-1 font-bold text-emerald-800">
-                                  تکمیل تمامی ایستگاه‌ها
+                              </td>
+                              <td className="px-4 py-3 font-bold tabular-fa text-slate-800">
+                                {prog.total > 0
+                                  ? `${toFaDigits(prog.done)} از ${toFaDigits(prog.total)}`
+                                  : "—"}
+                              </td>
+                              <td className="px-4 py-3">
+                                <span
+                                  className={`inline-flex rounded-full px-2.5 py-1 text-[10px] font-bold ${
+                                    stage === "تمام شد"
+                                      ? "bg-emerald-100 text-emerald-800"
+                                      : stage === "مسیر امروز ندارد"
+                                        ? "bg-slate-100 text-slate-600"
+                                        : "bg-sky-100 text-sky-900"
+                                  }`}
+                                >
+                                  {stage}
                                 </span>
-                              )}
-                            </td>
-                            <td className="px-4 py-3 font-bold tabular-fa">
-                              {curr ? <>{toFaDigits(curr.spentMinutes)} دقیقه{(curr.status === "waiting" || curr.status === "checked_in") && <span className="mt-1 block text-[10px] font-semibold text-blue-700">{toFaDigits(curr.queueAhead)} نفر جلوتر · حدود {toFaDigits(curr.estimatedWaitMinutes)} دقیقه تا فراخوان</span>}</> : "ترخیص آماده"}
-                            </td>
-                            <td className="px-4 py-3">
-                              <div className="flex flex-wrap gap-1">
-                                {p.stations.map((s) => (
-                                  <span
-                                    key={s.id}
-                                    className={`rounded-md px-2 py-0.5 text-[10px] font-bold ${
-                                      s.status === "completed"
-                                        ? "bg-emerald-100 text-emerald-800"
-                                        : s.status === "sample_taken"
-                                          ? "bg-amber-100 text-amber-800"
-                                          : s.status === "pending"
-                                            ? "bg-slate-100 text-slate-500"
-                                            : "bg-sky-600 text-white"
-                                    }`}
+                              </td>
+                              <td className="px-4 py-3">
+                                <div className="flex flex-wrap items-center gap-1">
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setQueuePatientId(p.id);
+                                      setSection("queue");
+                                    }}
+                                    className="rounded-lg border border-slate-200 bg-white px-2 py-1 font-bold text-slate-700 hover:bg-slate-100"
                                   >
-                                    {s.roomName}
-                                  </span>
-                                ))}
-                              </div>
-                            </td>
-                            <td className="px-4 py-3">
-                              <div className="flex items-center gap-1.5">
-                                <button
-                                  type="button"
-                                  onClick={() => onSwitchToPatientMobile(p.id)}
-                                  className="rounded-lg border border-sky-200 bg-sky-50 px-2.5 py-1 font-bold text-sky-700 hover:bg-sky-100"
-                                >
-                                  همراه سلامتجو
-                                </button>
-                                <button
-                                  type="button"
-                                  onClick={() => {
-                                    setQueuePatientId(p.id);
-                                    setSection("queue");
-                                  }}
-                                  className="rounded-lg border border-slate-200 bg-white px-2.5 py-1 font-bold text-slate-700 hover:bg-slate-100"
-                                >
-                                  مدیریت صف
-                                </button>
-                              </div>
-                            </td>
-                          </tr>
-                        );
-                      })}
+                                    جزئیات
+                                  </button>
+                                  {active && activeIdx >= 0 && (
+                                    <>
+                                      <button
+                                        type="button"
+                                        disabled={busy || activeIdx <= 0}
+                                        onClick={() => void handleMoveStationOrder(p, activeIdx, -1)}
+                                        className="rounded-lg border border-slate-200 bg-white px-1.5 py-1 text-slate-700 hover:bg-slate-100 disabled:opacity-35"
+                                        title="اولویت بالاتر"
+                                      >
+                                        <ArrowUp className="h-3.5 w-3.5" />
+                                      </button>
+                                      <button
+                                        type="button"
+                                        disabled={busy || activeIdx >= p.stations.length - 1}
+                                        onClick={() => void handleMoveStationOrder(p, activeIdx, 1)}
+                                        className="rounded-lg border border-slate-200 bg-white px-1.5 py-1 text-slate-700 hover:bg-slate-100 disabled:opacity-35"
+                                        title="انتقال به بعد"
+                                      >
+                                        <ArrowDown className="h-3.5 w-3.5" />
+                                      </button>
+                                      <button
+                                        type="button"
+                                        disabled={busy || !active.serverId}
+                                        onClick={() => void handleCompleteStation(p, active)}
+                                        className="rounded-lg border border-teal-200 bg-teal-50 px-2 py-1 font-bold text-teal-800 hover:bg-teal-100 disabled:opacity-35"
+                                      >
+                                        انجام شد
+                                      </button>
+                                    </>
+                                  )}
+                                </div>
+                              </td>
+                            </tr>
+                          );
+                        })
+                      )}
                     </tbody>
                   </table>
                 </div>
@@ -810,7 +1155,8 @@ export function ReceptionProfile({
               <form onSubmit={handleCheckinSubmit} className={`space-y-4 rounded-2xl border border-slate-200 bg-white p-5 ${!lookup || lookup.activeVisitId || lookup.blocked || lookup.inContract === false || (!lookup.found && lookup.inContract) ? "pointer-events-none opacity-50" : ""}`} aria-disabled={!lookup || Boolean(lookup.activeVisitId) || Boolean(lookup.blocked) || lookup.inContract === false || (!lookup.found && Boolean(lookup.inContract))}>
                 <div className="flex items-center gap-2"><span className="flex h-7 w-7 items-center justify-center rounded-full bg-teal-600 text-xs font-bold text-white">۲</span><h2 className="text-base font-extrabold text-slate-900">{lookup?.found ? "تایید اطلاعات و انتخاب بسته امروز" : "ثبت مشخصات سلامتجو جدید و بسته امروز"}</h2></div>
                 <div className="grid gap-3 sm:grid-cols-2">
-                  <div><label htmlFor="admission-name" className="mb-1 block text-xs font-bold text-slate-700">نام و نام خانوادگی</label><AppInput id="admission-name" name="fullName" type="text" required value={fullName} onChange={(e) => setFullName(e.target.value)} className="w-full rounded-xl border border-slate-200 px-3.5 py-2.5 text-xs" /></div>
+                  <div><label htmlFor="admission-first-name" className="mb-1 block text-xs font-bold text-slate-700">نام</label><AppInput id="admission-first-name" name="firstName" type="text" required minLength={2} value={firstName} onChange={(e) => setFirstName(e.target.value)} className="w-full rounded-xl border border-slate-200 px-3.5 py-2.5 text-xs" /></div>
+                  <div><label htmlFor="admission-last-name" className="mb-1 block text-xs font-bold text-slate-700">نام‌خانوادگی</label><AppInput id="admission-last-name" name="lastName" type="text" required minLength={2} value={lastName} onChange={(e) => setLastName(e.target.value)} className="w-full rounded-xl border border-slate-200 px-3.5 py-2.5 text-xs" /></div>
                   <div><label htmlFor="admission-national-id" className="mb-1 block text-xs font-bold text-slate-700">کد ملی</label><AppInput id="admission-national-id" name="nationalId" type="text" dir="ltr" readOnly value={nationalId} className="app-input w-full rounded-xl border border-slate-200 px-3.5 py-2.5 font-mono text-xs text-left" /></div>
                   <div className="grid grid-cols-2 gap-2">
                     <div><label htmlFor="admission-age" className="mb-1 block text-xs font-bold text-slate-700">سن</label><AppInput id="admission-age" name="age" type="text" value={age} onChange={(e) => setAge(e.target.value)} className="w-full rounded-xl border border-slate-200 px-3 py-2.5 text-xs" /></div>
@@ -883,7 +1229,7 @@ export function ReceptionProfile({
                     onChange={(e) => setQueuePatientId(Number(e.target.value))}
                     className="rounded-xl border border-slate-300 bg-slate-50 px-3.5 py-2 text-xs font-bold text-slate-900"
                   >
-                    {snapshot.patients.map((p) => (
+                    {filteredPatients.map((p) => (
                       <option key={p.id} value={p.id}>
                         {p.fullName} ({p.pathwayTitle})
                       </option>
@@ -891,6 +1237,10 @@ export function ReceptionProfile({
                   </select>
                 </div>
               </div>
+
+              <p className="mt-2 text-[11px] font-semibold text-slate-600">
+                ترتیب فراخوانی همین فرد را با دکمه‌های بالا/پایین جابه‌جا کنید؛ بیمار ترتیب به‌روز را در مسیر امروز می‌بیند.
+              </p>
 
               {queueSavedBanner && (
                 <div className="mt-4 rounded-xl border border-emerald-300 bg-emerald-50 p-3 text-xs font-bold text-emerald-800">
@@ -1067,10 +1417,10 @@ export function ReceptionProfile({
                           onClick={() =>
                             handleMoveStationOrder(queueTargetPatient, idx, -1)
                           }
-                          className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-bold text-slate-700 hover:bg-slate-100 disabled:opacity-35"
+                          className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2 py-1.5 text-xs font-bold text-slate-700 hover:bg-slate-100 disabled:opacity-35"
+                          title="بالاتر"
                         >
                           <ArrowUp className="h-3.5 w-3.5" />
-                          اولویت بالاتر
                         </button>
                         <button
                           type="button"
@@ -1082,11 +1432,22 @@ export function ReceptionProfile({
                           onClick={() =>
                             handleMoveStationOrder(queueTargetPatient, idx, 1)
                           }
-                          className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-bold text-slate-700 hover:bg-slate-100 disabled:opacity-35"
+                          className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2 py-1.5 text-xs font-bold text-slate-700 hover:bg-slate-100 disabled:opacity-35"
+                          title="پایین‌تر"
                         >
                           <ArrowDown className="h-3.5 w-3.5" />
-                          انتقال به بعد
                         </button>
+                        {!locked && (
+                          <button
+                            type="button"
+                            disabled={busy || !st.serverId}
+                            onClick={() => void handleCompleteStation(queueTargetPatient, st)}
+                            className="inline-flex items-center gap-1 rounded-lg border border-teal-200 bg-teal-50 px-2.5 py-1.5 text-xs font-bold text-teal-800 hover:bg-teal-100 disabled:opacity-35"
+                          >
+                            <CheckCircle2 className="h-3.5 w-3.5" />
+                            انجام شد
+                          </button>
+                        )}
                       </div>
                     </div>
                   );

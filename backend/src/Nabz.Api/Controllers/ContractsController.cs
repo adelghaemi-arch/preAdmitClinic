@@ -15,15 +15,20 @@ namespace Nabz.Api.Controllers;
 [ApiController]
 [Authorize]
 [Route("api/contracts")]
-public sealed class ContractsController(IContractService contracts, IPatientService patients) : ControllerBase
+public sealed class ContractsController(
+    IContractService contracts,
+    IPatientService patients,
+    IHisReceptionService hisReceptions,
+    IContractScheduleService schedule,
+    IDayOfVisitService dayVisits) : ControllerBase
 {
-    [Authorize(Roles = "Admin,Supervisor,Platform")]
+    [Authorize(Roles = "Admin,Supervisor,Platform,Reception")]
     [HttpGet]
     public async Task<IActionResult> List([FromQuery] Guid clinicId, CancellationToken ct)
     {
         var list = await contracts.ListByClinicAsync(clinicId, ct);
-        // ناظر فقط قرارداد خودش را می‌بیند (ادمین/پلتفرم همهٔ کلینیک)
-        if (User.IsInRole("Supervisor") && !User.IsInRole("Admin") && !User.IsInRole("Platform"))
+        // ناظر فقط قرارداد خودش را می‌بیند (ادمین/پلتفرم/پذیرش همهٔ کلینیک)
+        if (User.IsInRole("Supervisor") && !User.IsInRole("Admin") && !User.IsInRole("Platform") && !User.IsInRole("Reception"))
         {
             var cid = User.GetContractId();
             list = list.Where(c => c.Id == cid).ToList();
@@ -31,11 +36,11 @@ public sealed class ContractsController(IContractService contracts, IPatientServ
         return Ok(list);
     }
 
-    [Authorize(Roles = "Admin,Supervisor,Platform")]
+    [Authorize(Roles = "Admin,Supervisor,Platform,Reception")]
     [HttpGet("{id:guid}")]
     public async Task<IActionResult> Get(Guid id, CancellationToken ct)
     {
-        if (User.IsInRole("Supervisor") && !User.IsInRole("Admin") && !User.IsInRole("Platform") && User.GetContractId() != id)
+        if (User.IsInRole("Supervisor") && !User.IsInRole("Admin") && !User.IsInRole("Platform") && !User.IsInRole("Reception") && User.GetContractId() != id)
             return Forbid();
         var c = await contracts.GetAsync(id, ct);
         return c is null ? NotFound() : Ok(c);
@@ -98,8 +103,8 @@ public sealed class ContractsController(IContractService contracts, IPatientServ
         });
     }
 
-    // Platform هم برای hydrate workspace / دراپ‌داون ناظر members می‌خواند (مثل List)
-    [Authorize(Roles = "Admin,Supervisor,Platform")]
+    // Platform/Reception هم برای hydrate workspace / فیلتر صف members می‌خوانند (مثل List)
+    [Authorize(Roles = "Admin,Supervisor,Platform,Reception")]
     [HttpGet("{id:guid}/members")]
     public async Task<IActionResult> Members(
         Guid id,
@@ -109,8 +114,8 @@ public sealed class ContractsController(IContractService contracts, IPatientServ
         [FromQuery] bool all = false,
         CancellationToken ct = default)
     {
-        // ناظر خالص فقط قرارداد خودش؛ Admin/Platform از چک ContractId مستثنی
-        if (User.IsInRole("Supervisor") && !User.IsInRole("Admin") && !User.IsInRole("Platform")
+        // ناظر خالص فقط قرارداد خودش؛ Admin/Platform/Reception از چک ContractId مستثنی
+        if (User.IsInRole("Supervisor") && !User.IsInRole("Admin") && !User.IsInRole("Platform") && !User.IsInRole("Reception")
             && User.GetContractId() != id)
             return Forbid();
         // all=true فقط برای عملیات گروهی (SMS) — UI لیست همیشه صفحه‌بندی می‌شود
@@ -182,7 +187,22 @@ public sealed class ContractsController(IContractService contracts, IPatientServ
         }
     }
 
-    // UC-ADM-35 — اعمال ردیف‌های staging کامل به رستر
+    // UC-ADM-35 موج ۲ — چهار سطل reconciliation فایل‌اول در برابر HIS
+    [Authorize(Roles = "Admin,Platform")]
+    [HttpGet("{id:guid}/his-reconciliation")]
+    public async Task<IActionResult> GetHisReconciliation(Guid id, CancellationToken ct)
+    {
+        try
+        {
+            return Ok(await contracts.GetHisReconciliationAsync(id, ct));
+        }
+        catch (InvalidOperationException ex)
+        {
+            return BadRequest(new { error = ex.Message });
+        }
+    }
+
+    // UC-ADM-35 — فقط Enrich عضو موجود رستر؛ ساخت عضو از HIS ممنوع
     [Authorize(Roles = "Admin,Platform")]
     [HttpPost("{id:guid}/his-patients/apply")]
     public async Task<IActionResult> ApplyHisPatients(Guid id, [FromBody] HisPatientsApplyBody body, CancellationToken ct)
@@ -197,6 +217,49 @@ public sealed class ContractsController(IContractService contracts, IPatientServ
                 rejected = result.Rejected,
                 results = result.Results
             });
+        }
+        catch (InvalidOperationException ex)
+        {
+            return BadRequest(new { error = ex.Message });
+        }
+    }
+
+    // UC-ADM-36 — تاریخچه پذیرش HIS؛ جدا از Enrich
+    [Authorize(Roles = "Admin,Platform")]
+    [HttpPost("{id:guid}/his-receptions/sync")]
+    public async Task<IActionResult> SyncHisReceptions(
+        Guid id, [FromQuery] DateOnly? from, [FromQuery] DateOnly? to, CancellationToken ct)
+    {
+        try
+        {
+            var result = await hisReceptions.SyncAsync(id, from, to, ct);
+            return Ok(new
+            {
+                ok = true,
+                upserted = result.Upserted,
+                skipped = result.Skipped,
+                linkedPerson = result.LinkedPerson
+            });
+        }
+        catch (InvalidOperationException ex)
+        {
+            return BadRequest(new { error = ex.Message });
+        }
+    }
+
+    [Authorize(Roles = "Admin,Platform")]
+    [HttpGet("{id:guid}/his-receptions")]
+    public async Task<IActionResult> ListHisReceptions(
+        Guid id,
+        [FromQuery] Guid? memberId,
+        [FromQuery] DateOnly? from,
+        [FromQuery] DateOnly? to,
+        [FromQuery] bool includeCancelled = false,
+        CancellationToken ct = default)
+    {
+        try
+        {
+            return Ok(await hisReceptions.ListAsync(id, memberId, from, to, includeCancelled, ct));
         }
         catch (InvalidOperationException ex)
         {
@@ -274,6 +337,79 @@ public sealed class ContractsController(IContractService contracts, IPatientServ
     [HttpPost("members/{memberId:guid}/admit")]
     public async Task<IActionResult> Admit(Guid memberId, CancellationToken ct)
         => Ok(await patients.AdmitContractMemberAsync(memberId, ct));
+
+    // —— UC-ADM-40/41 نوبت سقفی ——
+    [Authorize(Roles = "Admin,Platform")]
+    [HttpGet("{id:guid}/day-quotas")]
+    public async Task<IActionResult> ListDayQuotas(Guid id, CancellationToken ct)
+        => Ok(await schedule.ListQuotasAsync(id, ct));
+
+    [Authorize(Roles = "Admin,Platform")]
+    [HttpPut("{id:guid}/day-quotas")]
+    public async Task<IActionResult> UpsertDayQuota(Guid id, [FromBody] UpsertDayQuotaRequest body, CancellationToken ct)
+    {
+        try { return Ok(await schedule.UpsertQuotaAsync(id, body, ct)); }
+        catch (InvalidOperationException ex) { return BadRequest(new { error = ex.Message }); }
+    }
+
+    [Authorize(Roles = "Admin,Platform")]
+    [HttpDelete("{id:guid}/day-quotas/{quotaId:guid}")]
+    public async Task<IActionResult> RemoveDayQuota(Guid id, Guid quotaId, CancellationToken ct)
+    {
+        try
+        {
+            await schedule.RemoveQuotaAsync(id, quotaId, ct);
+            return Ok(new { ok = true });
+        }
+        catch (InvalidOperationException ex) { return BadRequest(new { error = ex.Message }); }
+    }
+
+    [Authorize(Roles = "Admin,Platform")]
+    [HttpPut("members/{memberId:guid}/pin-date")]
+    public async Task<IActionResult> PinMemberDate(Guid memberId, [FromBody] PinMemberDateBody body, CancellationToken ct)
+    {
+        try
+        {
+            return Ok(await schedule.PinMemberDateAsync(memberId, body.Date, body.SendCallSms, ct));
+        }
+        catch (InvalidOperationException ex) { return BadRequest(new { error = ex.Message }); }
+    }
+
+    [Authorize(Roles = "Admin,Platform")]
+    [HttpPost("{id:guid}/day-quotas/{quotaId:guid}/auto-schedule")]
+    public async Task<IActionResult> RunAutoSchedule(
+        Guid id, Guid quotaId, [FromQuery] bool sendCallSms = true, CancellationToken ct = default)
+    {
+        try { return Ok(await schedule.RunDayAutoScheduleAsync(id, quotaId, sendCallSms, ct)); }
+        catch (InvalidOperationException ex) { return BadRequest(new { error = ex.Message }); }
+    }
+
+    /// <summary>موج ۷ — توزیع چندروزه روی سقف‌های آینده؛ بدون overwrite pinned.</summary>
+    [Authorize(Roles = "Admin,Platform")]
+    [HttpPost("{id:guid}/day-quotas/auto-distribute-all")]
+    public async Task<IActionResult> AutoDistributeAll(
+        Guid id, [FromQuery] bool sendCallSms = true, CancellationToken ct = default)
+    {
+        try { return Ok(await schedule.AutoDistributeAllRemainingAsync(id, sendCallSms, ct)); }
+        catch (InvalidOperationException ex) { return BadRequest(new { error = ex.Message }); }
+    }
+
+    [Authorize(Roles = "Admin,Platform")]
+    [HttpPost("{id:guid}/day-quotas/clear-auto")]
+    public async Task<IActionResult> ClearAutoSchedule(Guid id, [FromBody] ClearAutoBody body, CancellationToken ct)
+    {
+        try { return Ok(new { cleared = await schedule.ClearDayAutoScheduleAsync(id, body.Date, ct) }); }
+        catch (InvalidOperationException ex) { return BadRequest(new { error = ex.Message }); }
+    }
+
+    /// <summary>UC-ADM-42 — ساخت itinerary روز پس از پذیرش.</summary>
+    [Authorize(Roles = "Admin,Platform,Reception")]
+    [HttpPost("members/{memberId:guid}/ensure-day-visit")]
+    public async Task<IActionResult> EnsureDayVisit(Guid memberId, [FromQuery] DateOnly? date, CancellationToken ct)
+    {
+        try { return Ok(await dayVisits.EnsureDayItineraryForMemberAsync(memberId, date, ct)); }
+        catch (InvalidOperationException ex) { return BadRequest(new { error = ex.Message }); }
+    }
 
     [Authorize(Roles = "Admin,Platform")]
     [HttpPut("{id:guid}/pathway-rules")]
@@ -434,4 +570,6 @@ public sealed class ContractsController(IContractService contracts, IPatientServ
     public record PathwayRuleBody(string Title, string Gender, int? MinAge, int? MaxAge, string JobCategory, string PathwayCode, int Priority, Guid? LibraryPathwayId = null);
     public record AttachPathwayLibraryBody(List<Guid>? LibraryPathwayIds);
     public record ContractStatusBody(bool IsActive);
+    public record PinMemberDateBody(DateOnly? Date, bool SendCallSms = false);
+    public record ClearAutoBody(DateOnly Date);
 }

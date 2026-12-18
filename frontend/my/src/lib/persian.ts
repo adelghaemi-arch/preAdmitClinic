@@ -60,6 +60,41 @@ export function formatFaDateRelative(isoDate: string): string {
 }
 
 /**
+ * برچسب روز گذشته برای کارت فرم جلسه:
+ * امروز / دیروز / پریروز / ۳…۱۰ روز پیش / بعدش تاریخ جلالی.
+ */
+export function formatFaPastDayLabel(isoOrDate: string | Date | null | undefined): string {
+  if (!isoOrDate) return "پیش‌نویس";
+  let ymd: string | null = null;
+  if (typeof isoOrDate === "string") {
+    const wall = parseIranApiWallClock(isoOrDate);
+    if (wall) ymd = wall.ymd;
+    else if (isIsoDay(isoOrDate.slice(0, 10))) ymd = isoOrDate.slice(0, 10);
+  }
+  if (!ymd) {
+    const d = typeof isoOrDate === "string" ? new Date(isoOrDate) : isoOrDate;
+    if (Number.isNaN(d.getTime())) return "—";
+    ymd = new Intl.DateTimeFormat("en-CA", {
+      timeZone: "Asia/Tehran",
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit",
+    }).format(d);
+  }
+  if (!isIsoDay(ymd)) return "—";
+  const today = iranLocalDayOffset(0);
+  const daysAgo = Math.round(
+    (Date.parse(`${today}T12:00:00+03:30`) - Date.parse(`${ymd}T12:00:00+03:30`)) / 86_400_000,
+  );
+  if (daysAgo < 0) return formatFaDate(ymd);
+  if (daysAgo === 0) return "امروز";
+  if (daysAgo === 1) return "دیروز";
+  if (daysAgo === 2) return "پریروز";
+  if (daysAgo <= 10) return `${toFaDigits(daysAgo)} روز پیش`;
+  return formatFaDate(ymd);
+}
+
+/**
  * دیوارساعت ایران از رشتهٔ API (مثلاً 2026-11-20T22:03:00+03:30) —
  * بدون تبدیل TZ مرورگر؛ فقط ارقام همان رشته.
  */

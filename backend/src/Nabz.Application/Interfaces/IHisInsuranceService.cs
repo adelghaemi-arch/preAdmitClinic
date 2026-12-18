@@ -46,11 +46,39 @@ public record HisInsurancePatientRow(
     bool IsActive,
     bool IsDeleted);
 
+/// <summary>ردیف خام پذیرش برای UC-ADM-36 — بدون dedupe کدملی.</summary>
+public record HisReceptionSourceRow(
+    string ExternalReceptionId,
+    string NationalId,
+    string FirstName,
+    string LastName,
+    string? Phone,
+    string? GenderRaw,
+    DateOnly? ReceptionDate,
+    bool IsCancelled);
+
 public interface IHisInsuranceSource
 {
     Task<IReadOnlyList<HisInsuranceSourceRow>> FetchInsurancesAsync(Guid clinicId, DateTime? sinceUtc, CancellationToken ct = default);
     Task<IReadOnlyList<HisInsurancePatientRow>> FetchPatientsByInsuranceAsync(
         Guid clinicId, string insuranceExternalId, DateTime? sinceUtc, CancellationToken ct = default);
+    /// <summary>همهٔ مراجعات بیمه در بازه — بدون dedupe؛ سقف در Service اعمال می‌شود.</summary>
+    Task<IReadOnlyList<HisReceptionSourceRow>> FetchReceptionsByInsuranceAsync(
+        Guid clinicId,
+        string insuranceExternalId,
+        DateOnly? receptionFrom,
+        DateOnly? receptionTo,
+        CancellationToken ct = default);
+
+    /// <summary>UC-ADM-38 — کاتالوگ‌های فقط‌خواندنی از ویوهای موجود.</summary>
+    Task<IReadOnlyList<HisCatalogSourceRow>> FetchCatalogAsync(Guid clinicId, CancellationToken ct = default);
+
+    /// <summary>
+    /// UC-ADM-39 — نتایج per ReceptionId.
+    /// اگر ویو orders_performed غایب باشد SQL باید لیست خالی برگرداند (نه کرش).
+    /// </summary>
+    Task<(IReadOnlyList<HisReceptionResultSourceRow> Rows, string? Warning)> FetchReceptionResultsAsync(
+        Guid clinicId, string externalReceptionId, CancellationToken ct = default);
 }
 
 public interface IHisInsuranceService

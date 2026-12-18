@@ -97,7 +97,8 @@ export function AdminProfile({ snapshot, onAction, busy, initialSection = "kpi",
   // Staff Form State
   const [editingStaffId, setEditingStaffId] = useState<number | null>(null);
   const [staffActive, setStaffActive] = useState(true);
-  const [newStaffName, setNewStaffName] = useState("");
+  const [newStaffFirstName, setNewStaffFirstName] = useState("");
+  const [newStaffLastName, setNewStaffLastName] = useState("");
   const [newStaffRole, setNewStaffRole] = useState("specialist");
   const [newStaffDept, setNewStaffDept] = useState("متخصص داخلی و غدد");
   const [newStaffRoom, setNewStaffRoom] = useState("CARDIO");
@@ -311,11 +312,16 @@ export function AdminProfile({ snapshot, onAction, busy, initialSection = "kpi",
 
   const handleCreateStaff = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!newStaffName.trim()) return;
+    const firstName = newStaffFirstName.trim();
+    const lastName = newStaffLastName.trim();
+    // نام و نام‌خانوادگی همیشه جدا — fullName فقط برای نمایش/سازگاری اکشن
+    if (firstName.length < 2 || lastName.length < 2) return;
     await onAction({
       action: "UPSERT_STAFF_MEMBER",
       id: editingStaffId,
-      fullName: newStaffName.trim(),
+      firstName,
+      lastName,
+      fullName: `${firstName} ${lastName}`.trim(),
       role: newStaffRole,
       specialtyOrDept: newStaffDept.trim(),
       roomCode:
@@ -327,7 +333,8 @@ export function AdminProfile({ snapshot, onAction, busy, initialSection = "kpi",
       isActive: staffActive,
     });
     setEditingStaffId(null); setStaffActive(true);
-    setNewStaffName("");
+    setNewStaffFirstName("");
+    setNewStaffLastName("");
     setSavedNotice("اطلاعات عضو کادر درمان و مجوزهای دسترسی ذخیره شد.");
     setTimeout(() => setSavedNotice(""), 4500);
   };
@@ -926,7 +933,18 @@ export function AdminProfile({ snapshot, onAction, busy, initialSection = "kpi",
                       <span className="rounded-full bg-sky-100 px-2.5 py-0.5 text-[10px] font-bold text-sky-800">
                         کد: {st.medicalCouncilCode}
                       </span>
-                      <div className="flex items-center gap-2"><span className={`status-badge ${st.isActive ? 'status-green' : 'status-red'}`}>{st.isActive ? 'فعال' : 'غیرفعال'}</span><button type="button" className="secondary-button" onClick={() => { setEditingStaffId(st.id); setStaffActive(st.isActive); setNewStaffName(st.fullName); setNewStaffRole(st.role); setNewStaffDept(st.specialtyOrDept); setNewStaffRoom(st.roomCode || 'CARDIO'); setNewStaffCode(st.medicalCouncilCode); setNewStaffPerms([...st.permissions]); }}>ویرایش دسترسی</button></div>
+                      <div className="flex items-center gap-2"><span className={`status-badge ${st.isActive ? 'status-green' : 'status-red'}`}>{st.isActive ? 'فعال' : 'غیرفعال'}</span><button type="button" className="secondary-button" onClick={() => {
+                        const parts = st.fullName.trim().split(/\s+/).filter(Boolean);
+                        setEditingStaffId(st.id);
+                        setStaffActive(st.isActive);
+                        setNewStaffFirstName(parts[0] ?? "");
+                        setNewStaffLastName(parts.slice(1).join(" "));
+                        setNewStaffRole(st.role);
+                        setNewStaffDept(st.specialtyOrDept);
+                        setNewStaffRoom(st.roomCode || 'CARDIO');
+                        setNewStaffCode(st.medicalCouncilCode);
+                        setNewStaffPerms([...st.permissions]);
+                      }}>ویرایش دسترسی</button></div>
                     </div>
 
                     <div className="mt-2 flex flex-wrap gap-1.5">
@@ -954,18 +972,31 @@ export function AdminProfile({ snapshot, onAction, busy, initialSection = "kpi",
                 {editingStaffId ? "ویرایش عضو کادر درمان" : "افزودن عضو کادر درمان"}
               </h2>
 
-              <div>
-                <label className="mb-1 block text-xs font-bold text-slate-700">
-                  نام و نام خانوادگی
-                </label>
-                <AppInput
-                  type="text"
-                  required
-                  value={newStaffName}
-                  onChange={(e) => setNewStaffName(e.target.value)}
-                  placeholder="مثلاً: دکتر مهرداد سلیمانی"
-                  className="w-full rounded-xl border border-slate-200 px-3.5 py-2.5 text-xs"
-                />
+              <div className="grid grid-cols-2 gap-2.5">
+                <div>
+                  <label className="mb-1 block text-xs font-bold text-slate-700">نام</label>
+                  <AppInput
+                    type="text"
+                    required
+                    minLength={2}
+                    value={newStaffFirstName}
+                    onChange={(e) => setNewStaffFirstName(e.target.value)}
+                    placeholder="مثلاً: مهرداد"
+                    className="w-full rounded-xl border border-slate-200 px-3.5 py-2.5 text-xs"
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block text-xs font-bold text-slate-700">نام‌خانوادگی</label>
+                  <AppInput
+                    type="text"
+                    required
+                    minLength={2}
+                    value={newStaffLastName}
+                    onChange={(e) => setNewStaffLastName(e.target.value)}
+                    placeholder="مثلاً: سلیمانی"
+                    className="w-full rounded-xl border border-slate-200 px-3.5 py-2.5 text-xs"
+                  />
+                </div>
               </div>
 
               <div className="grid grid-cols-2 gap-2.5">
@@ -1055,7 +1086,7 @@ export function AdminProfile({ snapshot, onAction, busy, initialSection = "kpi",
               </div>
 
               <label className="flex items-center gap-2 text-xs text-slate-600"><input type="checkbox" checked={staffActive} onChange={(e) => setStaffActive(e.target.checked)} />عضو کادر درمان فعال باشد</label>
-              {editingStaffId && <button type="button" onClick={() => { setEditingStaffId(null); setNewStaffName(''); setStaffActive(true); }} className="secondary-button">انصراف از ویرایش / عضو جدید</button>}
+              {editingStaffId && <button type="button" onClick={() => { setEditingStaffId(null); setNewStaffFirstName(''); setNewStaffLastName(''); setStaffActive(true); }} className="secondary-button">انصراف از ویرایش / عضو جدید</button>}
               <button
                 type="submit"
                 disabled={busy}

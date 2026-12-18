@@ -31,6 +31,8 @@ flowchart LR
 | ادمین کلینیک / بیمارستان | `admin` | [use-cases/03-admin.md](use-cases/03-admin.md) |
 | ناظر / نماینده سازمان | `supervisor` | [use-cases/04-supervisor.md](use-cases/04-supervisor.md) |
 | ادمین کل | `platform` | [use-cases/05-platform.md](use-cases/05-platform.md) |
+| پذیرش روز (موج ۸ Block 1) | UI `reception` · JWT Admin/Platform | [use-cases/06-reception.md](use-cases/06-reception.md) |
+| همراه (موج ۹) | UI `patient` · JWT Owner + CompanionLink | [use-cases/07-companion.md](use-cases/07-companion.md) |
 
 ## دیاگرام‌های فعالیت v1
 
@@ -47,10 +49,13 @@ flowchart LR
 
 ## خارج از دامنه v1
 
-صف اتاق، نوبت کلینیک، زمان مراجعه، ایستگاه‌ها، چک‌این، فراخوان، پاراکلینیک، پذیرش عملیاتی، همراه — رجوع به [`future/README.md`](future/README.md).
+صف اتاق چنداتاقه، پاراکلینیک عملیاتی، closeout روز، JWT نقش Reception جدا، همراه کامل — رجوع به [`future/README.md`](future/README.md).  
+پذیرش روز نوشتنی (checkin / reorder مسیر / assign مطب): [`use-cases/06-reception.md`](use-cases/06-reception.md).  
+چشم‌انداز پذیرش HIS / گزارش EMR: [`future/his-reception-emr.md`](future/his-reception-emr.md).
 
 کاتالوگ بخش‌های عملیاتی آماده‌به‌کار: [`../shared/operational-ready-modules.md`](../shared/operational-ready-modules.md).  
-تجمیع استراتژیک (فعلی + آینده + پیشنهاد): [`../shared/platform-strategic-plan.md`](../shared/platform-strategic-plan.md).
+تجمیع استراتژیک (فعلی + آینده + پیشنهاد): [`../shared/platform-strategic-plan.md`](../shared/platform-strategic-plan.md).  
+تحلیل ویوهای واقعی HIS (داخلی؛ فایل‌اول+کدملی): [`../shared/integration-his-view-reality-map.md`](../shared/integration-his-view-reality-map.md).
 
 ## پیاده‌سازی بک‌اند (وضعیت)
 

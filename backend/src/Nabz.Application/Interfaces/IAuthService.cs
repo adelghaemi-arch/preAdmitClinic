@@ -32,7 +32,9 @@ public record AuthMeDto(
     Guid? ContractId,
     bool IsActive,
     /// <summary>مقیاس فونت UI (۰٫۹…۱٫۴)؛ پیش‌فرض ۱.</summary>
-    double FontScale = 1.0);
+    double FontScale = 1.0,
+    /// <summary>کد تخصص پزشک (مثلاً gp / cardio)؛ برای زیر-specialist null.</summary>
+    string? SpecialtyCode = null);
 
 public interface IAuthService
 {

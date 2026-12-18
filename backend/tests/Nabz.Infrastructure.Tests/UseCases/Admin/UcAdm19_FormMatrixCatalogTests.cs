@@ -55,11 +55,16 @@ public sealed class UcAdm19_FormMatrixCatalogTests
         var result = await forms.ImportPackageAsync(clinicId, MiniCaCatalog());
         Assert.Equal(2, result.ImportedForms);
 
+        // ListStructures پیش‌فرض کانال Active — import Published باید اشارهٔ Active بسازد
         var structures = await forms.ListStructuresAsync(clinicId);
         Assert.Equal(2, structures.Count);
         Assert.All(structures, s => Assert.Equal("Published", s.Status));
+        Assert.All(structures, s => Assert.True(s.IsActive));
         Assert.Contains(structures, s => s.Code == "cancer_screening_male_v02");
         Assert.Contains(structures, s => s.Code == "cancer_screening_female_v02");
+
+        var preview = await forms.ListStructuresAsync(clinicId, FormChannel.Preview);
+        Assert.Equal(2, preview.Count);
     }
 
     [Fact]

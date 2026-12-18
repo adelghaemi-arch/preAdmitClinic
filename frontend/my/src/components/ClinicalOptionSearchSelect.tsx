@@ -7,6 +7,7 @@
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { Check, ChevronDown, Search, X } from "lucide-react";
 import { AppInput } from "@/components/AppInput";
+import { ClinicalFillStatusTip } from "@/components/ClinicalIconTip";
 import { matchesAllTerms } from "@/lib/workspace";
 
 /** گزینه‌های ساختگی کاتالوگ که نباید در لیست واقعی بیایند */
@@ -27,6 +28,8 @@ export interface ClinicalOptionSearchSelectProps {
   required?: boolean;
   filled?: boolean;
   placeholder?: string;
+  /** انتخاب دوبارهٔ همان گزینه مقدار را پاک می‌کند (اشتباه لمسی) */
+  allowClear?: boolean;
 }
 
 export function ClinicalOptionSearchSelect({
@@ -38,6 +41,7 @@ export function ClinicalOptionSearchSelect({
   required,
   filled,
   placeholder = "بنویسید تا فیلتر شود…",
+  allowClear = true,
 }: ClinicalOptionSearchSelectProps) {
   const listId = useId();
   const rootRef = useRef<HTMLDivElement>(null);
@@ -79,7 +83,8 @@ export function ClinicalOptionSearchSelect({
   }, [open]);
 
   const pick = (opt: string) => {
-    onChange(opt);
+    // همان گزینهٔ فعال دوباره → خالی (بدون پاسخ)
+    onChange(allowClear && opt === value ? "" : opt);
     setOpen(false);
     setQuery("");
   };
@@ -91,9 +96,12 @@ export function ClinicalOptionSearchSelect({
     window.setTimeout(() => inputRef.current?.focus(), 0);
   };
 
+  // اجباریِ خالی نارنجی؛ اختیاریِ خالی کهربایی ملایم
   const shell = filled
     ? "rounded-xl border border-[#9cc9b0] bg-[#f3faf6] px-2.5 py-2"
-    : "rounded-xl border border-dashed border-amber-300 bg-amber-50/40 px-2.5 py-2";
+    : required
+      ? "rounded-xl border-2 border-dashed border-orange-400 bg-orange-50 px-2.5 py-2"
+      : "rounded-xl border border-dashed border-amber-300 bg-amber-50/40 px-2.5 py-2";
 
   return (
     <div ref={rootRef} className={`relative ${open ? "z-40" : "z-0"} ${shell}`}>
@@ -102,11 +110,7 @@ export function ClinicalOptionSearchSelect({
           {label}
           {required ? <span className="mr-1 text-rose-600">*</span> : null}
         </label>
-        {filled ? (
-          <span className="text-[10px] font-semibold text-[#2d7352]">پر شده</span>
-        ) : (
-          <span className="text-[10px] font-semibold text-amber-800">خالی</span>
-        )}
+        <ClinicalFillStatusTip filled={Boolean(filled)} />
       </div>
 
       {!open ? (

@@ -50,8 +50,7 @@ export function mapApiPatientToDirectoryRow(dto: ApiPatientDto): SpecialistDirec
   };
 }
 
-export function mapApiPatientToStub(dto: ApiPatientDto): PatientFullDto {
-  const row = mapApiPatientToDirectoryRow(dto);
+export function mapDirectoryRowToStub(row: SpecialistDirectoryRow, extras?: { birthDate?: string | null; maritalStatus?: string | null }): PatientFullDto {
   return {
     id: row.localId,
     serverId: row.serverId,
@@ -61,9 +60,9 @@ export function mapApiPatientToStub(dto: ApiPatientDto): PatientFullDto {
     lastName: row.lastName,
     nationalId: row.nationalId,
     age: row.age,
-    birthDate: dto.birthDate ? String(dto.birthDate).slice(0, 10) : null,
+    birthDate: extras?.birthDate ?? null,
     gender: row.gender,
-    maritalStatus: dto.maritalStatus ?? null,
+    maritalStatus: extras?.maritalStatus ?? null,
     phone: row.phone,
     pathwayTitle: row.pathwayTitle,
     checkInTime: new Date().toISOString(),
@@ -86,6 +85,13 @@ export function mapApiPatientToStub(dto: ApiPatientDto): PatientFullDto {
     alerts: [],
     intakeDocuments: [],
   };
+}
+
+export function mapApiPatientToStub(dto: ApiPatientDto): PatientFullDto {
+  return mapDirectoryRowToStub(mapApiPatientToDirectoryRow(dto), {
+    birthDate: dto.birthDate ? String(dto.birthDate).slice(0, 10) : null,
+    maritalStatus: dto.maritalStatus ?? null,
+  });
 }
 
 export interface SpecialistChartMerge {
@@ -111,6 +117,26 @@ export function mergeSpecialistChart(
     formDef && formResponse ? extractFamilyHistoryFromResponse(formDef, formResponse) : [];
   const surgeries =
     formDef && formResponse ? extractSurgeriesFromResponse(formDef, formResponse) : [];
+  // اگر هنوز لیست کامل مدارک نیامده، از خلاصه chart برای بج تب استفاده کن
+  const docsFromChart =
+    documents.length > 0
+      ? documents
+      : (chart.documents ?? []).map((d) => ({
+          id: String(d.id),
+          documentType: d.documentType,
+          typeLabelFa: d.typeLabelFa,
+          note: null,
+          documentDate: null,
+          files: Array.from({ length: Math.max(0, d.fileCount ?? 0) }, (_, i) => ({
+            id: `${d.id}-ph-${i}`,
+            fileName: "",
+            mimeType: "application/octet-stream",
+            dataUrl: "",
+            storageKey: undefined as string | undefined,
+            documentDate: null,
+          })),
+          uploadedAt: new Date().toISOString(),
+        }));
   return {
     patient: {
       ...base,
@@ -118,7 +144,7 @@ export function mergeSpecialistChart(
       hasPortrait: Boolean(chart.portraitStorageKey),
       portraitStorageKey: chart.portraitStorageKey ?? null,
       formResponses: formResponse ? [formResponse] : [],
-      intakeDocuments: documents,
+      intakeDocuments: docsFromChart,
       familyHistory,
       surgeries,
       // روی patient هم می‌ماند تا brief بدون state جدا نشان دهد

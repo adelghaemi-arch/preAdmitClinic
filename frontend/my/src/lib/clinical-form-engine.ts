@@ -4,7 +4,20 @@
  Parent Dependencies: types/clinic
  */
 
-import type { FormAnswer, FormAnswerValue, FormItemDefinition, PatientFullDto } from "@/types/clinic";
+import type {
+  FormAnswer,
+  FormAnswerValue,
+  FormDefinition,
+  FormItemDefinition,
+  PatientFullDto,
+} from "@/types/clinic";
+import {
+  buildContext,
+  getAnswer,
+  isItemComplete,
+  isItemVisible,
+} from "@/lib/form-engine";
+import { toFaDigits } from "@/lib/persian";
 
 export interface ClinicalQueueRow {
   formId: string;
@@ -46,6 +59,42 @@ export function sortClinicalFormQueue(rows: ClinicalQueueRow[]): ClinicalQueueRo
 
 function hasAnswerValue(row: { valueCode?: string | null; valueRaw?: string | null }): boolean {
   return Boolean(row.valueCode?.trim() || row.valueRaw?.trim());
+}
+
+/** GUID سیستم (شناسه پرونده) — با کد پرسنلی سازمانی اشتباه نشود */
+export function looksLikeGuid(value: string | null | undefined): boolean {
+  const v = (value ?? "").trim();
+  return /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(v);
+}
+
+/** شماره/کد پرسنلی — ورودی دستی پزشک؛ concept مشترک با شناسه پرونده ندارد */
+export function isPersonnelNumberField(
+  item: Pick<FormItemDefinition, "code" | "labelFa" | "coding">
+): boolean {
+  const code = item.code.toLowerCase();
+  if (/personnel|perscode|employee.?code|emp.?no|emp.?code/.test(code)) return true;
+  const label = item.labelFa.replace(/\s+/g, " ").trim();
+  if (/شماره\s*پرسنلی|کد\s*پرسنلی|کدپرسنلی/.test(label)) return true;
+  const tags = item.coding?.aiTags ?? [];
+  return tags.some((t) => /personnelcode|personnel|employeecode/i.test(t));
+}
+
+/**
+ * UC-SPC-11 — اگر coding قدیمی umls مشترک داشت، GUID شناسه پرونده روی «شماره پرسنلی» نماند.
+ */
+export function stripSpuriousGuidFromPersonnelAnswers(
+  answers: FormAnswer[],
+  items: Array<Pick<FormItemDefinition, "code" | "labelFa" | "coding">>
+): FormAnswer[] {
+  const personnel = new Set(items.filter(isPersonnelNumberField).map((i) => i.code));
+  if (personnel.size === 0) return answers;
+  return answers.map((a) => {
+    if (!personnel.has(a.itemCode)) return a;
+    const rawGuid = looksLikeGuid(a.valueRaw);
+    const codeGuid = looksLikeGuid(a.valueCode != null ? String(a.valueCode) : null);
+    if (!rawGuid && !codeGuid) return a;
+    return { ...a, valueRaw: "", valueCode: null };
+  });
 }
 
 /** UC-SPC-11 — پاسخ ذخیره‌شدهٔ پزشک بر prefill مفهومی/دموگرافیک غلبه می‌کند */
@@ -184,6 +233,28 @@ export type ClinicalAutoFill = {
 };
 
 /**
+ * نویز UI در نوار «اطلاعات خودکار» — در پاسخ همچنان autofill می‌شود، فقط نشان داده نمی‌شود.
+ * سن جدا از «تاریخ تولد (… ساله)» تکراری است.
+ */
+export function isClinicalSilentAutoMeta(
+  item: Pick<FormItemDefinition, "labelFa" | "code" | "prefillFromPatient" | "coding">
+): boolean {
+  const key = (item.prefillFromPatient ?? "").trim().toLowerCase();
+  if (key === "serverid" || key === "patientid" || key === "recordid") return true;
+  // سن جداگانه؛ همان عدد کنار تاریخ تولد آمده
+  if (key === "age") return true;
+  const label = item.labelFa.replace(/\s+/g, " ").trim();
+  if (/شناسه\s*پرونده|شماره\s*پرونده|کد\s*پرونده/.test(label)) return true;
+  if (/^سن(\s*\(سال\))?$/.test(label)) return true;
+  if (/record.?id|patient.?guid|server.?id/i.test(item.code)) return true;
+  if (/(^|_)age$/i.test(item.code) || /_age_/i.test(item.code)) return true;
+  const tags = item.coding?.aiTags ?? [];
+  if (tags.some((t) => /recordid|serverid|patientid/i.test(t))) return true;
+  if (tags.some((t) => /^age$/i.test(t))) return true;
+  return false;
+}
+
+/**
  * مقدار خودکار برای فیلدهای تکراری همهٔ پرونده‌ها:
  * تاریخ امروز، پزشک لاگین، مرکز، نوع مطالعه از helpText، هویت پرونده.
  */
@@ -195,6 +266,9 @@ export function resolveClinicalAutoFill(
   >,
   session: ClinicalSessionContext
 ): ClinicalAutoFill | null {
+  // شماره پرسنلی سازمانی است؛ GUID/شناسه پرونده را اینجا قفل نکن
+  if (isPersonnelNumberField(item)) return null;
+
   const fromKey = clinicalPrefillFromPatient(item.prefillFromPatient, patient);
   if (fromKey) {
     return { valueRaw: fromKey, locked: true, sourceLabel: "از پرونده" };
@@ -265,4 +339,61 @@ export function clinicalNumberQuickTips(item: FormItemDefinition): string[] {
   if (/\bqt\b|فاصله\s*qt/.test(blob)) return ["360", "380", "400", "420", "440"];
   if (/axis|محور/.test(blob)) return ["-30", "0", "30", "60", "90"];
   return [];
+}
+
+export type ClinicalSubmitValidation = {
+  ok: boolean;
+  missingCodes: string[];
+  missingLabels: string[];
+  message: string;
+};
+
+/**
+ * قبل از ارسال نهایی — فیلدهای اجباریِ دیده‌شده را چک می‌کند (نه پیش‌نویس).
+ * autofill قفل‌شده اگر خالی مانده باشد هم در لیست کمبود می‌آید.
+ */
+export function validateClinicalFormSubmit(
+  form: FormDefinition,
+  answers: FormAnswer[],
+  patient: Pick<PatientFullDto, "gender" | "age" | "maritalStatus" | "birthDate">,
+  opts: {
+    visibleCodes: Set<string>;
+    includeAudienceHidden: boolean;
+  }
+): ClinicalSubmitValidation {
+  const ctx = buildContext(patient, answers, form);
+  const missingCodes: string[] = [];
+  const missingLabels: string[] = [];
+
+  for (const item of form.items) {
+    if (!item.required) continue;
+    if (opts.visibleCodes.size > 0 && !opts.visibleCodes.has(item.code) && !opts.includeAudienceHidden) {
+      continue;
+    }
+    const audienceOk = isItemVisible(item, ctx);
+    if (!audienceOk && !opts.includeAudienceHidden) continue;
+
+    const ans = getAnswer(answers, item.code);
+    if (!isItemComplete(item, ans, true)) {
+      missingCodes.push(item.code);
+      missingLabels.push(item.labelFa.trim() || item.code);
+    }
+  }
+
+  if (!missingCodes.length) {
+    return { ok: true, missingCodes: [], missingLabels: [], message: "" };
+  }
+
+  const first = missingLabels[0] ?? "فیلد اجباری";
+  const more =
+    missingLabels.length > 1
+      ? ` (+${toFaDigits(missingLabels.length - 1)})`
+      : "";
+  return {
+    ok: false,
+    missingCodes,
+    missingLabels,
+    // متن کوتاه؛ UI با اسکرول/تپش به فیلد می‌رود
+    message: `«${first}» هنوز خالی است${more}.`,
+  };
 }

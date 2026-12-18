@@ -5,8 +5,12 @@
  */
 
 import { ClinicReachCard } from "@/components/ClinicReachCard";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { beginOwnerEvidenceGps } from "@/lib/owner-gps-watch";
+import { fetchPatientDayVisits } from "@/lib/api/day-visits";
+import { mapDayVisitToStation } from "@/lib/day-visit-map";
+import { buildCompanionCallNotices, type CompanionCallNotice } from "@/lib/companion-call-notify";
+import type { VisitStationDto } from "@/types/clinic";
 import {
   Activity,
   AlertTriangle,
@@ -24,7 +28,14 @@ import {
   UserCheck,
 } from "lucide-react";
 import type { ClinicSnapshot, RoomDto } from "@/types/clinic";
-import { COMPANION_FEATURE_ENABLED, currentStation, roomStaffDisplay, stationLabel, type AppPage } from "@/lib/workspace";
+import {
+  COMPANION_FEATURE_ENABLED,
+  V2_DAY_BRIDGE_ENABLED,
+  currentStation,
+  roomStaffDisplay,
+  stationLabel,
+  type AppPage,
+} from "@/lib/workspace";
 import { birthIsoToFaLabel } from "@/lib/person-identity";
 import { formatFaTime, toFaDigits } from "@/lib/persian";
 import {
@@ -90,8 +101,42 @@ export function CompanionHome({
   const [notice, setNotice] = useState("");
   const [expandedStep, setExpandedStep] = useState<number | null>(null);
   const [showReport, setShowReport] = useState(false);
-  const patient = snapshot.patients.find((p) => p.id === selectedPatientId) ?? snapshot.patients[0];
+  const [callNotices, setCallNotices] = useState<CompanionCallNotice[]>([]);
+  const [dayStations, setDayStations] = useState<VisitStationDto[]>([]);
+  const patientBase = snapshot.patients.find((p) => p.id === selectedPatientId) ?? snapshot.patients[0];
   const clinic = snapshot.clinicLocation;
+
+  // UC-CMP-01 نوتیف + UC-CMP-07 ایستگاه روز با Guid سرور
+  useEffect(() => {
+    const sid = patientBase?.serverId;
+    if (!COMPANION_FEATURE_ENABLED || !V2_DAY_BRIDGE_ENABLED || !sid || !patientBase) {
+      setCallNotices([]);
+      setDayStations([]);
+      return;
+    }
+    let cancelled = false;
+    void fetchPatientDayVisits(sid)
+      .then((rows) => {
+        if (cancelled) return;
+        setCallNotices(buildCompanionCallNotices(rows));
+        setDayStations(rows.map((r) => mapDayVisitToStation(r, patientBase.id)));
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setCallNotices([]);
+          setDayStations([]);
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [patientBase?.serverId, patientBase?.id]);
+
+  const patient = patientBase
+    ? dayStations.length > 0
+      ? { ...patientBase, stations: dayStations }
+      : patientBase
+    : undefined;
 
   if (!patient || snapshot.links.length === 0) {
     return (
@@ -128,9 +173,16 @@ export function CompanionHome({
   const membership = findActiveContractMembership(snapshot.contracts, patient.nationalId);
   const activeContract = membership?.contract ?? null;
   const contractMember = membership?.member ?? null;
+  const clinicRow =
+    snapshot.platform.clinics.find((c) => c.isCurrentTenant) ?? snapshot.platform.clinics[0];
+  const coordinationPhone =
+    clinicRow?.preAdmitSupportPhone?.trim() ||
+    clinicRow?.adminPhone?.trim() ||
+    snapshot.platform.settings.supportPhone?.trim() ||
+    "";
   const stages = buildHealthRoadmap(patient, contractMember, {
-    pathways: snapshot.pathways,
-    rooms: snapshot.rooms,
+    catalog: { pathways: snapshot.pathways, rooms: snapshot.rooms },
+    coordinationPhone,
   });
   // پیش‌نویس پرسشنامه / عکس را در٪ نقشه راه حساب کن تا بعد از بستن صفر نماند
   const prePartial = preAdmitPartialPct(patient, contractMember?.profileProgressPct ?? 0);
@@ -174,6 +226,15 @@ export function CompanionHome({
   return (
     <div className="space-y-3 sm:space-y-4">
       {notice && <div className="rounded-xl border border-teal-200 bg-teal-50 px-4 py-3 text-xs font-medium text-teal-800">{notice}</div>}
+      {callNotices.map((n) => (
+        <div
+          key={n.stationId}
+          className="rounded-xl border border-sky-300 bg-sky-50 px-4 py-3 text-xs font-bold text-sky-950"
+          role="status"
+        >
+          {n.messageFa}
+        </div>
+      ))}
       {!isSelf && link && !link.visibility.journey && (
         <div className="rounded-2xl border border-amber-200 bg-amber-50 p-5 text-xs leading-7 text-amber-800">
           سلامتجو نمایش مسیر و فراخوان‌ها را برای همراه خاموش کرده است. فقط بخش‌هایی که سلامتجو اجازه داده باشد نمایش داده می‌شود.
@@ -384,7 +445,17 @@ export function CompanionHome({
                   <button
                     type="button"
                     disabled={busy}
-                    onClick={() => run({ action: "PATIENT_STATION_CHECKIN", patientId: patient.id, stationId: current.id }, "حضور در ایستگاه ثبت شد.")}
+                    onClick={() =>
+                      run(
+                        {
+                          action: "PATIENT_STATION_CHECKIN",
+                          patientId: patient.id,
+                          stationId: current.serverId ?? current.id,
+                          stationServerId: current.serverId,
+                        },
+                        "حضور در ایستگاه ثبت شد."
+                      )
+                    }
                     className="primary-button py-2.5"
                   >
                     <UserCheck className="h-4 w-4" />
@@ -486,7 +557,15 @@ export function CompanionHome({
                             disabled={busy}
                             onClick={(e) => {
                               e.stopPropagation();
-                              void run({ action: "PATIENT_STATION_CHECKIN", patientId: patient.id, stationId: st.id }, "حضور در ایستگاه ثبت شد.");
+                              void run(
+                                {
+                                  action: "PATIENT_STATION_CHECKIN",
+                                  patientId: patient.id,
+                                  stationId: st.serverId ?? st.id,
+                                  stationServerId: st.serverId,
+                                },
+                                "حضور در ایستگاه ثبت شد."
+                              );
                             }}
                             className="mt-2 inline-flex items-center gap-1.5 rounded-xl bg-blue-600 px-3.5 py-2 text-[11px] font-bold text-white"
                           >

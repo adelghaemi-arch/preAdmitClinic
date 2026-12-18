@@ -1,6 +1,6 @@
 /*
  File: backend/src/Nabz.Application/Interfaces/IReportExecutionService.cs
- Description: اجرای قطعی قالب گزارش EMR (UC-SPC-14)
+ Description: اجرای قطعی قالب گزارش EMR (UC-SPC-14)؛ ستون جدول با هدر فارسی
  Parent Dependencies: ReportTemplateDefinition
  */
 
@@ -12,6 +12,8 @@ public record ExecuteReportRequest(
     Guid TemplateId,
     Guid PatientId,
     IReadOnlyDictionary<string, string>? Parameters = null);
+
+public record ReportRenderColumnDto(string Key, string Header);
 
 public record ReportRenderBlockDto(
     string Id,
@@ -27,7 +29,9 @@ public record ReportRenderBlockDto(
     string? Status,
     string? Note,
     /// <summary>فقط برای chart: bar|line|pie — جدا از Note.</summary>
-    string? ChartType = null);
+    string? ChartType = null,
+    /// <summary>ستون‌های جدول با هدر فارسی از تعریف قالب.</summary>
+    IReadOnlyList<ReportRenderColumnDto>? Columns = null);
 
 public record ReportChartPointDto(string Label, double Value);
 

@@ -2,21 +2,23 @@
 
 صفحات: داشبورد، پذیرش، جریان زنده، صف‌ها، اعلان‌ها، فهرست و پرونده.
 
+> **موج ۸ — Block 1 wired:** UC-RCP-03 / UC-RCP-05 (reorder مسیر بیمار) / UC-RCP-07 در [`../../use-cases/06-reception.md`](../../use-cases/06-reception.md) زنده‌اند (`V3_OPS_WRITABLE`؛ JWT Admin/Platform). اسکلت فقط‌خواندنی `GET /api/ops/room-queue` از موج ۷ باقی است. بقیهٔ ردیف‌های زیر هنوز future‌اند (صف اتاق، اعلان، JWT Reception جدا، پاراکلینیک/closeout).
+
 ## فهرست
 
-| شناسه | نام | اکشن فنی |
-|-------|-----|----------|
-| UC-RCP-01 | جستجوی فهرست سلامتجویان | `SEARCH_PATIENT_DIRECTORY` |
-| UC-RCP-02 | استعلام با کد ملی | `LOOKUP_PATIENT_BY_NATIONAL_ID` |
-| UC-RCP-03 | ثبت پذیرش جدید و صدور QR | `CHECKIN_NEW_PATIENT` |
-| UC-RCP-04 | مشاهده جریان زنده | snapshot |
-| UC-RCP-05 | مرتب‌سازی صف اتاق | `REORDER_ROOM_QUEUE` |
-| UC-RCP-06 | تغییر ترتیب ایستگاه‌های مسیر | `REORDER_PATIENT_QUEUE` |
-| UC-RCP-07 | ارجاع مستقیم به مطب پزشک | `ASSIGN_TO_DOCTOR_ROOM` |
-| UC-RCP-08 | ارسال اعلان به سلامتجو | `SEND_PATIENT_ALERT` |
-| UC-RCP-09 | هدایت هوشمند از اتاق شلوغ | reorder/assign + منطق UI |
-| UC-RCP-10 | باز کردن پرونده / نمای موبایل بیمار | ناوبری UI |
-| UC-RCP-11 | به‌روزرسانی جزئیات بیمار | `UPDATE_PATIENT_DETAILS` |
+| شناسه | نام | اکشن فنی | وضعیت |
+|-------|-----|----------|--------|
+| UC-RCP-01 | جستجوی فهرست سلامتجویان | `SEARCH_PATIENT_DIRECTORY` | future |
+| UC-RCP-02 | استعلام با کد ملی | `LOOKUP_PATIENT_BY_NATIONAL_ID` | future |
+| UC-RCP-03 | ثبت پذیرش جدید و صدور QR | `CHECKIN_NEW_PATIENT` | **زنده — موج ۸** → [`06-reception.md`](../../use-cases/06-reception.md) |
+| UC-RCP-04 | مشاهده جریان زنده | snapshot | اسکلت UI |
+| UC-RCP-05 | جابه‌جایی مسیر بیمار (موج ۸) / صف اتاق (آینده) | `REORDER_PATIENT_QUEUE` زنده؛ `REORDER_ROOM_QUEUE` future | **زنده مسیر بیمار** |
+| UC-RCP-06 | (ادغام با RCP-05 موج ۸) تغییر ترتیب ایستگاه‌های مسیر | `REORDER_PATIENT_QUEUE` | پوشیده‌شده توسط UC-RCP-05 زنده |
+| UC-RCP-07 | ارجاع مستقیم به مطب پزشک | `ASSIGN_TO_DOCTOR_ROOM` | **زنده — موج ۸** |
+| UC-RCP-08 | ارسال اعلان به سلامتجو | `SEND_PATIENT_ALERT` | future |
+| UC-RCP-09 | هدایت هوشمند از اتاق شلوغ | reorder/assign + منطق UI | UI روی RCP-05؛ بدون منطق کامل |
+| UC-RCP-10 | باز کردن پرونده / نمای موبایل بیمار | ناوبری UI | اسکلت |
+| UC-RCP-11 | به‌روزرسانی جزئیات بیمار | `UPDATE_PATIENT_DETAILS` | future |
 
 ---
 

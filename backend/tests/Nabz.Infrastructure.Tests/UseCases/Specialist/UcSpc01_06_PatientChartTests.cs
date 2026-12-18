@@ -5,6 +5,7 @@
  */
 
 using Nabz.Application.Interfaces;
+using Nabz.Domain.Entities;
 using Nabz.Domain.Enums;
 using Nabz.Infrastructure.Tests.Support;
 
@@ -110,6 +111,47 @@ public sealed class UcSpc01_06_PatientChartTests
         var response = await forms.GetResponseForSpecialistAsync(patient.Id, formId);
 
         Assert.Null(response);
+    }
+
+    [Fact]
+    [Trait("UC", "UC-SPC-05")]
+    public async Task UC_SPC_05_SubmittedOnPriorVersion_ResolvedViaFormCode()
+    {
+        var h = new ServiceHarness();
+        h.SeedPlatformSettings();
+        var clinicId = h.SeedClinic();
+        var (patient, owner) = h.SeedPatient(clinicId);
+        const string code = "cancer_male_v";
+        var (oldFormId, _, itemCode) = h.SeedPublishedForm(clinicId, code);
+        var forms = h.CreateFormService();
+
+        await forms.SaveResponseAsync(
+            patient.Id, oldFormId, FormResponseStatus.Submitted,
+            [new FormAnswerInput(itemCode, null, "بله", null, false)], owner.Id);
+
+        // Active → نسخهٔ جدید همان Code؛ پاسخ روی FormId قدیمی می‌ماند
+        var newForm = new FormDefinition
+        {
+            ClinicId = clinicId,
+            Code = code,
+            Title = "پرسشنامه v2",
+            Status = FormPublishStatus.Published,
+            TargetAudienceJson = "{}",
+            Version = 2
+        };
+        h.Store.Forms.Add(newForm);
+        var ptr = h.Store.FormChannelPointers.Single(x => x.ClinicId == clinicId && x.Code == code);
+        ptr.ActiveFormDefinitionId = newForm.Id;
+        ptr.PreviewFormDefinitionId = newForm.Id;
+
+        var specialist = await forms.GetResponseForSpecialistAsync(patient.Id, newForm.Id);
+        Assert.NotNull(specialist);
+        Assert.Equal(oldFormId, specialist!.FormId);
+
+        var chart = await h.CreatePatientService().GetChartAsync(patient.Id);
+        Assert.NotNull(chart);
+        Assert.Equal("Submitted", chart!.FormStatus);
+        Assert.Equal(oldFormId, chart.FormId);
     }
 
     [Fact]

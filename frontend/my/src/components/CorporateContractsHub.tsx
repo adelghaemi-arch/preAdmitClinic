@@ -1,9 +1,13 @@
 ﻿/*
  File: frontend/my/src/components/CorporateContractsHub.tsx
- Description: هاب قرارداد سازمانی — رستر افراد، مسیر سلامتی، نوبت‌دهی، قیف؛ PDF پرسشنامه تکمیل‌شده
- Parent Dependencies: types/clinic.ts, mock-contracts.ts, intake-pdf.ts, PrintableIntakeQuestionnaire
+ Description: هاب قرارداد — رستر، HIS reconciliation، تاریخچه مراجعات عضو (UC-ADM-37)
+ Parent Dependencies: types/clinic.ts, api/contracts, HisReceptionTimeline
  */
 import React, { useEffect, useMemo, useRef, useState } from "react";
+import { HisReceptionTimeline } from "@/components/HisReceptionTimeline";
+import { fetchPatientHisReceptions } from "@/lib/api/patients";
+import type { ApiHisReceptionDto } from "@/lib/api/contracts";
+import { syncHisCatalog, hisCatalogKindLabelFa } from "@/lib/api/his-catalog";
 import { AppInput, AppTextarea } from "@/components/AppInput";
 import {
   BookOpen,
@@ -88,6 +92,7 @@ import {
   birthIsoToFaLabel,
   displayFullName,
   exactNationalIdDigits,
+  formatBirthIsoWithAge,
   isExactIranNationalId,
   isValidIranMobile,
   isValidIranNationalId,
@@ -151,13 +156,13 @@ type ApptFilter = "all" | "unscheduled" | "scheduled_any" | "today" | "pinned" |
 const STEPS: Array<{ id: ContractHubTab; n: string; title: string; sub: string }> = [
   // اول قوانین مسیر؛ بعد ورود افراد تا تطبیق جنسیت/سن روی رستر اعمال شود
   { id: "packages", n: "۱", title: "مسیر سلامتی هر فرد", sub: "معیار سن، جنسیت و شغل" },
-  { id: "people", n: "۲", title: "افراد قرارداد", sub: "API خارجی، اکسل و ورود دستی" },
+  { id: "people", n: "۲", title: "افراد قرارداد", sub: "اکسل/دستی؛ سپس تطبیق بیمه HIS" },
   { id: "schedule", n: "۳", title: "نوبت‌دهی و فراخوان", sub: "سقف روزانه و توزیع خودکار" },
   { id: "funnel", n: "۴", title: "پیگیری پیش‌ثبت‌نام", sub: "قیف تکمیل و پیامک گروهی" },
 ];
 
 const GUIDE: Record<ContractHubTab, string> = {
-  people: "در این مرحله افراد سازمان را وارد قرارداد می‌کنید؛ از API خارجی، فایل اکسل یا ثبت دستی. پس از دریافت، سامانه مسیر سلامتی مناسب هر نفر را می‌چسباند و برایش پیامک تکمیل پروفایل می‌فرستد.",
+  people: "رستر را از اکسل یا ثبت دستی وارد کنید؛ سپس قرارداد را به بیمه بیمارستان وصل کرده و «همگام و تطبیق» بزنید. غنی‌سازی فقط اعضای موجود را از HIS به‌روز می‌کند؛ فقط-HIS را دستی/اکسل اضافه کنید. مسیر سلامتی بعد از ورود چسبانده می‌شود.",
   packages: "عدد کمتر اولویت بالاتر است. تغییر اولویت به‌تنهایی اعضا را جابه‌جا نمی‌کند؛ برای جابه‌جایی از «بررسی مجدد مسیرها» استفاده کنید. مسیرها از کتابخانه قابل اتصال‌اند.",
   schedule: "در این مرحله برای هر روز سقف پذیرش و قانون توزیع را تعیین می‌کنید؛ افراد دستی فیکس می‌شوند و باقی ظرفیت به‌صورت خودکار از میان افراد بدون نوبت فراخوان می‌شود.",
   funnel: "در این مرحله می‌بینید چه کسانی لینک را باز کرده‌اند، چه کسانی پرسشنامه را شروع کرده یا تکمیل کرده‌اند؛ و می‌توانید برای گروه‌های موردنظر پیامک یادآوری بفرستید.",
@@ -286,25 +291,18 @@ export function CorporateContractsHub({ snapshot, initialTab = "people", onActio
     Array<{ externalId: string; code?: string | null; title: string; isActive?: boolean }>
   >([]);
   const [linkHisExternalId, setLinkHisExternalId] = useState("");
-  /** staging بیماران HIS — جدا از رستر تا Apply */
-  const [hisStagingRows, setHisStagingRows] = useState<
-    Array<{
-      id: string;
-      externalId: string;
-      firstName: string;
-      lastName: string;
-      nationalId?: string | null;
-      phoneRaw?: string | null;
-      genderNabz?: string | null;
-      matchStatus: string;
-      isActive: boolean;
-      isApplyReady: boolean;
-      missingFields: string[];
-      appliedAt?: string | null;
-      discrepancyJson?: string | null;
-    }>
-  >([]);
-  const [hisStagingSelected, setHisStagingSelected] = useState<Set<string>>(new Set());
+  /** reconciliation چهارسطلی فایل‌اول در برابر staging HIS */
+  const [hisRecon, setHisRecon] = useState<import("@/lib/api/contracts").ApiHisReconciliationDto | null>(null);
+  const [hisReconTab, setHisReconTab] = useState<"matched" | "hisOnly" | "rosterOnly" | "invalid">("matched");
+  const [hisMatchedSelected, setHisMatchedSelected] = useState<Set<string>>(new Set());
+  // UC-ADM-36 — مراجعات HIS جدا از پنل Enrich
+  const [hisReceptions, setHisReceptions] = useState<ApiHisReceptionDto[] | null>(null);
+  // UC-ADM-38 — خلاصهٔ آخرین sync کاتالوگ کلینیک
+  const [hisCatalogSyncNote, setHisCatalogSyncNote] = useState<string | null>(null);
+  // UC-ADM-37 — timeline عضو در مودال ویرایش
+  const [memberHisReceptions, setMemberHisReceptions] = useState<ApiHisReceptionDto[] | null>(null);
+  const [memberHisLoading, setMemberHisLoading] = useState(false);
+  const [memberHisError, setMemberHisError] = useState<string | null>(null);
   // ویرایش مشخصات پایه قرارداد انتخاب‌شده (Code قفل؛ API/ناظر مسیر جدا)
   const [editOpen, setEditOpen] = useState(false);
   const [editTitle, setEditTitle] = useState("");
@@ -515,7 +513,56 @@ export function CorporateContractsHub({ snapshot, initialTab = "people", onActio
     setEDept(m.department);
     setECat(m.jobCategory);
     setEPersonnel(m.personnelCode);
+    setMemberHisReceptions(null);
+    setMemberHisError(null);
   };
+
+  // بارگذاری مراجعات HIS برای عضو در حال ویرایش (بیمار لینک یا فیلتر memberId)
+  useEffect(() => {
+    if (!editingMember) {
+      setMemberHisReceptions(null);
+      setMemberHisLoading(false);
+      setMemberHisError(null);
+      return;
+    }
+    let cancelled = false;
+    setMemberHisLoading(true);
+    setMemberHisError(null);
+    const patientServerId = editingMember.linkedPatientServerId?.trim();
+    const load = async () => {
+      try {
+        if (patientServerId) {
+          const items = await fetchPatientHisReceptions(patientServerId);
+          if (!cancelled) setMemberHisReceptions(items);
+          return;
+        }
+        if (!contract?.serverId || !editingMember.serverId) {
+          if (!cancelled) setMemberHisReceptions([]);
+          return;
+        }
+        const r = (await run({
+          action: "LIST_HIS_RECEPTIONS",
+          contractServerId: contract.serverId,
+          memberId: editingMember.serverId,
+          silent: true,
+        })) as { items?: ApiHisReceptionDto[] };
+        if (!cancelled) setMemberHisReceptions(r.items ?? []);
+      } catch (err) {
+        if (!cancelled) {
+          setMemberHisReceptions(null);
+          setMemberHisError(err instanceof Error ? err.message : "بارگذاری مراجعات ناموفق بود.");
+        }
+      } finally {
+        if (!cancelled) setMemberHisLoading(false);
+      }
+    };
+    void load();
+    return () => {
+      cancelled = true;
+    };
+    // run/contract پایدار برای مودال؛ فقط عضو ویرایش
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [editingMember?.id, editingMember?.serverId, editingMember?.linkedPatientServerId, contract?.serverId]);
 
   const deleteMember = async (m: ContractMember) => {
     if (!canDeleteContractMember(m)) {
@@ -553,6 +600,12 @@ export function CorporateContractsHub({ snapshot, initialTab = "people", onActio
       scheduledToday: m.filter((x) => x.scheduledDate === today && x.appointmentStatus !== "unscheduled").length,
       menUnscheduled: m.filter((x) => x.appointmentStatus === "unscheduled" && x.gender === "مرد").length,
       womenUnscheduled: m.filter((x) => x.appointmentStatus === "unscheduled" && x.gender === "زن").length,
+      // UC-ADM-43 — هشدار تأخیر SMS/مرحله (>۴۸س)
+      smsDelayed: m.filter((x) => {
+        if (!["sms_sent", "link_opened"].includes(x.onboardingStage) || !x.lastSmsAt) return false;
+        return Date.now() - new Date(x.lastSmsAt).getTime() > 48 * 3600_000;
+      }).length,
+      staleStage: m.filter((x) => x.onboardingStage === "abandoned").length,
     };
   }, [contract, today]);
 
@@ -1164,6 +1217,44 @@ export function CorporateContractsHub({ snapshot, initialTab = "people", onActio
       {/* Step 1 — people: جدول اعضا + افزودن از نوار ابزار */}
       {tab === "people" && contract && (
         <div className="space-y-5">
+          <div className="rounded-2xl border border-slate-200 bg-white p-4 space-y-2">
+            <div className="flex flex-wrap items-start justify-between gap-2">
+              <div>
+                <h2 className="text-sm font-bold text-slate-800">کاتالوگ بیمارستان (UC-ADM-38)</h2>
+                <p className="mt-0.5 text-[11px] text-slate-500">
+                  پزشک، درجه/مقطع، خدمت، حوزه، دارو — فقط‌خواندنی. تخصص = درجه نه تخصص بالینی.
+                </p>
+                {hisCatalogSyncNote ? (
+                  <p className="mt-1 text-[10px] text-teal-800">{hisCatalogSyncNote}</p>
+                ) : null}
+              </div>
+              <button
+                type="button"
+                disabled={busy || !currentClinic?.id}
+                className="secondary-button !text-[11px]"
+                onClick={async () => {
+                  try {
+                    const clinicId = String(currentClinic?.id ?? "");
+                    if (!clinicId) throw new Error("کلینیک جاری مشخص نیست.");
+                    const r = await syncHisCatalog(clinicId);
+                    const parts = Object.entries(r.byKind ?? {}).map(
+                      ([k, n]) => `${hisCatalogKindLabelFa(k)}: ${toFaDigits(n)}`
+                    );
+                    setHisCatalogSyncNote(
+                      parts.length
+                        ? `همگام: ${toFaDigits(r.upserted)} ردیف (${parts.join(" · ")})`
+                        : `همگام: ${toFaDigits(r.upserted)} ردیف`
+                    );
+                    flash("کاتالوگ بیمارستان به‌روز شد.");
+                  } catch (err) {
+                    flash(err instanceof Error ? err.message : "همگام کاتالوگ ناموفق بود.");
+                  }
+                }}
+              >
+                <RefreshCw className="h-3.5 w-3.5" />همگام کاتالوگ کامل
+              </button>
+            </div>
+          </div>
           <div className="rounded-2xl border border-slate-200 bg-white p-4 space-y-3">
             <div className="flex flex-wrap items-start justify-between gap-2">
               <div>
@@ -1249,20 +1340,24 @@ export function CorporateContractsHub({ snapshot, initialTab = "people", onActio
                 className="secondary-button !text-[11px] disabled:opacity-50"
                 onClick={async () => {
                   try {
-                    const r = (await run({
+                    await run({
                       action: "SYNC_CONTRACT_MEMBERS_FROM_HIS_INSURANCE",
                       contractId: contract.id,
                       contractServerId: contract.serverId,
-                    })) as { result?: { rows?: typeof hisStagingRows } };
-                    const rows = r.result?.rows ?? [];
-                    setHisStagingRows(rows);
-                    setHisStagingSelected(new Set());
+                    });
+                    const r = (await run({
+                      action: "LIST_HIS_RECONCILIATION",
+                      contractServerId: contract.serverId,
+                    })) as { reconciliation?: import("@/lib/api/contracts").ApiHisReconciliationDto };
+                    setHisRecon(r.reconciliation ?? null);
+                    setHisMatchedSelected(new Set());
+                    setHisReconTab("matched");
                   } catch (err) {
                     flash(err instanceof Error ? err.message : "همگام بیماران ناموفق بود.");
                   }
                 }}
               >
-                <RefreshCw className="h-3.5 w-3.5" />همگام به Staging
+                <RefreshCw className="h-3.5 w-3.5" />همگام و تطبیق
               </button>
               <button
                 type="button"
@@ -1271,98 +1366,272 @@ export function CorporateContractsHub({ snapshot, initialTab = "people", onActio
                 onClick={async () => {
                   try {
                     const r = (await run({
-                      action: "LIST_HIS_PATIENTS",
+                      action: "LIST_HIS_RECONCILIATION",
                       contractServerId: contract.serverId,
-                    })) as { items?: typeof hisStagingRows };
-                    setHisStagingRows(r.items ?? []);
-                    setHisStagingSelected(new Set());
+                    })) as { reconciliation?: import("@/lib/api/contracts").ApiHisReconciliationDto };
+                    setHisRecon(r.reconciliation ?? null);
+                    setHisMatchedSelected(new Set());
                   } catch (err) {
-                    flash(err instanceof Error ? err.message : "بارگذاری staging ناموفق بود.");
+                    flash(err instanceof Error ? err.message : "بارگذاری تطبیق ناموفق بود.");
                   }
                 }}
               >
-                نمایش Staging
+                نمایش تطبیق
+              </button>
+              <button
+                type="button"
+                disabled={busy || !contract.serverId || !contract.hisInsuranceExternalId}
+                className="secondary-button !text-[11px] disabled:opacity-50"
+                title={!contract.hisInsuranceExternalId ? "اول به بیمه بیمارستان وصل کنید" : "همگام مراجعات ۱۲ ماه اخیر"}
+                onClick={async () => {
+                  try {
+                    const from = new Date();
+                    from.setUTCDate(from.getUTCDate() - 365);
+                    const fromIso = from.toISOString().slice(0, 10);
+                    await run({
+                      action: "SYNC_HIS_RECEPTIONS",
+                      contractId: contract.id,
+                      contractServerId: contract.serverId,
+                      from: fromIso,
+                    });
+                    const r = (await run({
+                      action: "LIST_HIS_RECEPTIONS",
+                      contractServerId: contract.serverId,
+                      from: fromIso,
+                    })) as { items?: import("@/lib/api/contracts").ApiHisReceptionDto[] };
+                    setHisReceptions(r.items ?? []);
+                  } catch (err) {
+                    flash(err instanceof Error ? err.message : "همگام مراجعات ناموفق بود.");
+                  }
+                }}
+              >
+                <RefreshCw className="h-3.5 w-3.5" />همگام مراجعات (۱۲ ماه)
               </button>
             </div>
-            {hisStagingRows.length > 0 && (
-              <div className="mt-2 space-y-2 rounded-xl border border-slate-100 bg-slate-50/80 p-3">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <p className="text-[11px] font-semibold text-slate-700">
-                    بیماران HIS (Staging) — {toFaDigits(hisStagingRows.length)} ردیف؛ فقط ردیف‌های کامل قابل اعمال‌اند
-                  </p>
-                  <button
-                    type="button"
-                    disabled={busy || hisStagingSelected.size === 0}
-                    className="primary-button !text-[11px] disabled:opacity-50"
-                    onClick={async () => {
-                      try {
-                        await run({
-                          action: "APPLY_HIS_PATIENTS",
-                          contractId: contract.id,
-                          contractServerId: contract.serverId,
-                          stagingIds: [...hisStagingSelected],
-                        });
-                        const r = (await run({
-                          action: "LIST_HIS_PATIENTS",
-                          contractServerId: contract.serverId,
-                        })) as { items?: typeof hisStagingRows };
-                        setHisStagingRows(r.items ?? []);
-                        setHisStagingSelected(new Set());
-                        // رفرش لیست اعضا از API بعد از Apply
-                        if (contract.serverId) {
-                          const rows = await fetchContractMembersAll(contract.serverId);
-                          setMembersOverride(rows);
-                        }
-                      } catch (err) {
-                        flash(err instanceof Error ? err.message : "اعمال به رستر ناموفق بود.");
-                      }
-                    }}
-                  >
-                    اعمال انتخاب‌شده به رستر
-                  </button>
-                </div>
-                <div className="max-h-56 overflow-auto rounded-lg border border-slate-200 bg-white">
+            {hisReceptions && (
+              <div className="mt-2 space-y-2 rounded-xl border border-slate-100 bg-white p-3">
+                <p className="text-[10px] leading-relaxed text-slate-600">
+                  تاریخچهٔ پذیرش بیمارستان (جدا از غنی‌سازی رستر). لغو‌شده‌ها در این فهرست نیستند.
+                </p>
+                <div className="max-h-48 overflow-auto rounded-lg border border-slate-200">
                   <table className="w-full text-[11px]">
                     <thead className="sticky top-0 bg-slate-100 text-slate-600">
                       <tr>
-                        <th className="px-2 py-1.5 text-right font-medium">انتخاب</th>
+                        <th className="px-2 py-1.5 text-right font-medium">تاریخ</th>
+                        <th className="px-2 py-1.5 text-right font-medium">ReceptionId</th>
                         <th className="px-2 py-1.5 text-right font-medium">نام</th>
                         <th className="px-2 py-1.5 text-right font-medium">کدملی</th>
-                        <th className="px-2 py-1.5 text-right font-medium">تطبیق</th>
-                        <th className="px-2 py-1.5 text-right font-medium">آماده</th>
-                        <th className="px-2 py-1.5 text-right font-medium">کمبود</th>
+                        <th className="px-2 py-1.5 text-right font-medium">عضو</th>
                       </tr>
                     </thead>
                     <tbody>
-                      {hisStagingRows.map((row) => (
+                      {hisReceptions.map((row) => (
                         <tr key={row.id} className="border-t border-slate-100">
-                          <td className="px-2 py-1">
-                            <input
-                              type="checkbox"
-                              disabled={!row.isApplyReady}
-                              checked={hisStagingSelected.has(row.id)}
-                              onChange={(e) => {
-                                setHisStagingSelected((prev) => {
-                                  const next = new Set(prev);
-                                  if (e.target.checked) next.add(row.id);
-                                  else next.delete(row.id);
-                                  return next;
-                                });
-                              }}
-                            />
-                          </td>
+                          <td className="px-2 py-1">{row.receptionDate ? toFaDigits(row.receptionDate) : "—"}</td>
+                          <td className="px-2 py-1 font-mono">{toFaDigits(row.externalReceptionId)}</td>
                           <td className="px-2 py-1">{row.firstName} {row.lastName}</td>
-                          <td className="px-2 py-1 font-mono">{row.nationalId ?? "—"}</td>
-                          <td className="px-2 py-1">{row.matchStatus}</td>
-                          <td className="px-2 py-1">{row.isApplyReady ? "بله" : "خیر"}</td>
-                          <td className="px-2 py-1 text-amber-800">
-                            {row.missingFields?.length ? row.missingFields.join("، ") : row.appliedAt ? "اعمال‌شده" : "—"}
-                          </td>
+                          <td className="px-2 py-1 font-mono">{row.nationalId ? toFaDigits(row.nationalId) : "—"}</td>
+                          <td className="px-2 py-1">{row.matchedMemberId ? "بله" : "—"}</td>
                         </tr>
                       ))}
+                      {hisReceptions.length === 0 && (
+                        <tr><td colSpan={5} className="px-2 py-3 text-center text-slate-400">مراجعه‌ای نیست</td></tr>
+                      )}
                     </tbody>
                   </table>
                 </div>
+              </div>
+            )}
+            {hisRecon && (
+              <div className="mt-2 space-y-2 rounded-xl border border-slate-100 bg-slate-50/80 p-3">
+                <p className="rounded-lg border border-teal-200 bg-teal-50 px-2.5 py-2 text-[10px] leading-relaxed text-teal-950">
+                  رستر از فایل اکسل است. «غنی‌سازی از HIS» فقط اعضای موجود را به‌روز می‌کند؛ فقط-HIS را دستی/اکسل اضافه کنید. روی بیمارستان چیزی نوشته نمی‌شود.
+                </p>
+                <div className="flex flex-wrap gap-1.5 text-[10px]">
+                  {(
+                    [
+                      ["matched", `تطبیق (${toFaDigits(hisRecon.matchedCount)})`],
+                      ["hisOnly", `فقط HIS (${toFaDigits(hisRecon.hisOnlyCount)})`],
+                      ["rosterOnly", `فقط رستر (${toFaDigits(hisRecon.rosterOnlyCount)})`],
+                      ["invalid", `کدملی نامعتبر (${toFaDigits(hisRecon.invalidCount)})`],
+                    ] as const
+                  ).map(([key, label]) => (
+                    <button
+                      key={key}
+                      type="button"
+                      className={`rounded-lg border px-2 py-1 ${hisReconTab === key ? "border-teal-400 bg-teal-100 font-semibold text-teal-900" : "border-slate-200 bg-white text-slate-600"}`}
+                      onClick={() => setHisReconTab(key)}
+                    >
+                      {label}
+                    </button>
+                  ))}
+                </div>
+                {hisReconTab === "matched" && (
+                  <div className="space-y-2">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <p className="text-[11px] font-semibold text-slate-700">اعضای رستر با دادهٔ HIS</p>
+                      <button
+                        type="button"
+                        disabled={busy || hisMatchedSelected.size === 0}
+                        className="primary-button !text-[11px] disabled:opacity-50"
+                        onClick={async () => {
+                          try {
+                            await run({
+                              action: "APPLY_HIS_PATIENTS",
+                              contractId: contract.id,
+                              contractServerId: contract.serverId,
+                              stagingIds: [...hisMatchedSelected],
+                            });
+                            const r = (await run({
+                              action: "LIST_HIS_RECONCILIATION",
+                              contractServerId: contract.serverId,
+                            })) as { reconciliation?: import("@/lib/api/contracts").ApiHisReconciliationDto };
+                            setHisRecon(r.reconciliation ?? null);
+                            setHisMatchedSelected(new Set());
+                            if (contract.serverId) {
+                              const rows = await fetchContractMembersAll(contract.serverId);
+                              setMembersOverride(rows);
+                            }
+                          } catch (err) {
+                            flash(err instanceof Error ? err.message : "غنی‌سازی از HIS ناموفق بود.");
+                          }
+                        }}
+                      >
+                        غنی‌سازی از HIS
+                      </button>
+                    </div>
+                    <div className="max-h-56 overflow-auto rounded-lg border border-slate-200 bg-white">
+                      <table className="w-full text-[11px]">
+                        <thead className="sticky top-0 bg-slate-100 text-slate-600">
+                          <tr>
+                            <th className="px-2 py-1.5 text-right font-medium">انتخاب</th>
+                            <th className="px-2 py-1.5 text-right font-medium">نام</th>
+                            <th className="px-2 py-1.5 text-right font-medium">کدملی</th>
+                            <th className="px-2 py-1.5 text-right font-medium">مغایرت</th>
+                            <th className="px-2 py-1.5 text-right font-medium">کامل</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {hisRecon.matched.map((row) => (
+                            <tr key={row.stagingId} className="border-t border-slate-100">
+                              <td className="px-2 py-1">
+                                <input
+                                  type="checkbox"
+                                  disabled={!row.dataComplete}
+                                  checked={hisMatchedSelected.has(row.stagingId)}
+                                  onChange={(e) => {
+                                    setHisMatchedSelected((prev) => {
+                                      const next = new Set(prev);
+                                      if (e.target.checked) next.add(row.stagingId);
+                                      else next.delete(row.stagingId);
+                                      return next;
+                                    });
+                                  }}
+                                />
+                              </td>
+                              <td className="px-2 py-1">{row.firstName} {row.lastName}</td>
+                              <td className="px-2 py-1 font-mono">{row.nationalId}</td>
+                              <td className="px-2 py-1 text-amber-800">{row.discrepancyJson ? "دارد" : "—"}</td>
+                              <td className="px-2 py-1">{row.dataComplete ? "بله" : (row.missingFields?.join("، ") || "خیر")}</td>
+                            </tr>
+                          ))}
+                          {hisRecon.matched.length === 0 && (
+                            <tr><td colSpan={5} className="px-2 py-3 text-center text-slate-400">ردیفی نیست</td></tr>
+                          )}
+                        </tbody>
+                      </table>
+                    </div>
+                  </div>
+                )}
+                {hisReconTab === "hisOnly" && (
+                  <div className="max-h-56 overflow-auto rounded-lg border border-slate-200 bg-white">
+                    <table className="w-full text-[11px]">
+                      <thead className="sticky top-0 bg-slate-100 text-slate-600">
+                        <tr>
+                          <th className="px-2 py-1.5 text-right font-medium">نام</th>
+                          <th className="px-2 py-1.5 text-right font-medium">کدملی</th>
+                          <th className="px-2 py-1.5 text-right font-medium">اقدام</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {hisRecon.hisOnly.map((row) => (
+                          <tr key={row.stagingId} className="border-t border-slate-100">
+                            <td className="px-2 py-1">{row.firstName} {row.lastName}</td>
+                            <td className="px-2 py-1 font-mono">{row.nationalId ?? "—"}</td>
+                            <td className="px-2 py-1">
+                              <button
+                                type="button"
+                                className="secondary-button !px-2 !py-0.5 !text-[10px]"
+                                onClick={() => {
+                                  setMFirstName(row.firstName || "");
+                                  setMLastName(row.lastName || "");
+                                  setMNid(row.nationalId || "");
+                                  setMPhone(row.phoneRaw || "");
+                                  if (row.genderNabz === "مرد" || row.genderNabz === "زن") setMGender(row.genderNabz);
+                                  setPeoplePanel("manual");
+                                  flash("فرم افزودن با دادهٔ HIS پر شد؛ ذخیره دستی کنید.");
+                                }}
+                              >
+                                افزودن به رستر
+                              </button>
+                            </td>
+                          </tr>
+                        ))}
+                        {hisRecon.hisOnly.length === 0 && (
+                          <tr><td colSpan={3} className="px-2 py-3 text-center text-slate-400">ردیفی نیست</td></tr>
+                        )}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+                {hisReconTab === "rosterOnly" && (
+                  <div className="max-h-56 overflow-auto rounded-lg border border-slate-200 bg-white">
+                    <table className="w-full text-[11px]">
+                      <thead className="sticky top-0 bg-slate-100 text-slate-600">
+                        <tr>
+                          <th className="px-2 py-1.5 text-right font-medium">نام</th>
+                          <th className="px-2 py-1.5 text-right font-medium">کدملی</th>
+                          <th className="px-2 py-1.5 text-right font-medium">اقدام</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {hisRecon.rosterOnly.map((row) => (
+                          <tr key={row.memberId} className="border-t border-slate-100">
+                            <td className="px-2 py-1">{row.firstName} {row.lastName}</td>
+                            <td className="px-2 py-1 font-mono">{row.nationalId}</td>
+                            <td className="px-2 py-1">
+                              <button
+                                type="button"
+                                className="secondary-button !px-2 !py-0.5 !text-[10px]"
+                                onClick={() => {
+                                  const mem = peopleMembers.find((m) => m.serverId === row.memberId || m.id === row.memberId);
+                                  if (mem) setEditingMember(mem);
+                                  else flash("عضو را در جدول پایین پیدا و ویرایش کنید.");
+                                }}
+                              >
+                                ویرایش عضو
+                              </button>
+                            </td>
+                          </tr>
+                        ))}
+                        {hisRecon.rosterOnly.length === 0 && (
+                          <tr><td colSpan={3} className="px-2 py-3 text-center text-slate-400">ردیفی نیست</td></tr>
+                        )}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+                {hisReconTab === "invalid" && (
+                  <div className="max-h-40 overflow-auto rounded-lg border border-slate-200 bg-white p-2 text-[11px] text-slate-600">
+                    {hisRecon.invalid.length === 0
+                      ? "ردیفی نیست"
+                      : hisRecon.invalid.map((r) => (
+                          <div key={r.stagingId} className="border-b border-slate-50 py-1">
+                            {r.firstName} {r.lastName} · {r.nationalId || "—"} · {r.matchStatus}
+                          </div>
+                        ))}
+                  </div>
+                )}
               </div>
             )}
           </div>
@@ -1706,7 +1975,11 @@ export function CorporateContractsHub({ snapshot, initialTab = "people", onActio
                           <td className="px-2 py-1">{r.lastName}</td>
                           <td className="px-2 py-1 font-mono" dir="ltr">{toFaDigits(r.nationalId)}</td>
                           <td className="px-2 py-1 font-mono" dir="ltr">{toFaDigits(r.phone)}</td>
-                          <td className="px-2 py-1">{r.birthDateIso ? birthIsoToFaLabel(r.birthDateIso) : r.birthDateRaw || "—"}</td>
+                          <td className="px-2 py-1">
+                            {r.birthDateIso
+                              ? formatBirthIsoWithAge(r.birthDateIso)
+                              : r.birthDateRaw || "—"}
+                          </td>
                           <td className="px-2 py-1">{r.gender || "—"}</td>
                           <td className="px-2 py-1">
                             {/* خالی = در فایل نبوده یا پارس نشده؛ «روز مراجعه» (شنبه/…) عمداً نادیده است */}
@@ -2494,7 +2767,7 @@ export function CorporateContractsHub({ snapshot, initialTab = "people", onActio
                     <div key={quota.id} className="rounded-xl border border-slate-200 bg-slate-50/70 p-4 text-xs">
                       <div className="flex flex-wrap items-start justify-between gap-2">
                         <div><div className="flex flex-wrap items-center gap-2"><strong className="text-sm text-slate-800">{quota.persianLabel}</strong><span className="status-badge status-teal">سقف: {toFaDigits(quota.totalCap)} نفر ({quota.genderFilter === "همه" ? "زن و مرد" : `فقط ${quota.genderFilter}`})</span></div><div className="mt-1 text-[11px] text-slate-500">فرمول توزیع: <strong>{FILL_FORMULA_LABELS[quota.fillFormula]}</strong></div></div>
-                        <button type="button" onClick={async () => { await run({ action: "REMOVE_DAY_QUOTA", contractId: contract.id, quotaId: quota.id }); flash("سهمیه روز حذف شد."); }} aria-label="حذف سهمیه" className="rounded p-1 text-slate-400 hover:text-rose-600"><Trash2 className="h-3.5 w-3.5" /></button>
+                        <button type="button" onClick={async () => { await run({ action: "REMOVE_DAY_QUOTA", contractId: contract.id, contractServerId: contract.serverId, quotaId: quota.id }); flash("سهمیه روز حذف شد."); }} aria-label="حذف سهمیه" className="rounded p-1 text-slate-400 hover:text-rose-600"><Trash2 className="h-3.5 w-3.5" /></button>
                       </div>
                       <div className="mt-3">
                         <div className="flex flex-wrap justify-between text-[11px] text-slate-600"><span>پر شده: <strong>{toFaDigits(assignedOnDay.length)}</strong> از <strong>{toFaDigits(quota.totalCap)}</strong> (دستی: {toFaDigits(pinnedOnDay.length)} · خودکار: {toFaDigits(autoOnDay.length)})</span><span className="font-semibold text-teal-700">ظرفیت خالی: {toFaDigits(freeSlots)} (واجد شرایط: {toFaDigits(eligibleWaiting)} نفر)</span></div>
@@ -2502,8 +2775,9 @@ export function CorporateContractsHub({ snapshot, initialTab = "people", onActio
                       </div>
                       {pinnedOnDay.length > 0 && <div className="mt-2.5 flex flex-wrap items-center gap-1.5"><span className="text-[10px] font-semibold text-purple-700">نوبت دستی:</span>{pinnedOnDay.map((pm) => <span key={pm.id} className="rounded-md border border-purple-200 bg-purple-50 px-2 py-0.5 text-[10px] font-semibold text-purple-800"><Pin className="ml-1 inline h-2.5 w-2.5" />{pm.fullName}</span>)}</div>}
                       <div className="mt-3 flex flex-wrap items-center gap-2">
-                        <button type="button" disabled={busy || willCallCount === 0} onClick={async () => { const r = await run({ action: "RUN_DAY_AUTO_SCHEDULE", contractId: contract.id, quotaId: quota.id, sendCallSms: true }); flash(willCallCount > 0 ? `با احتساب ${toFaDigits(r.alreadyAssigned ?? 0)} نفر قبلی، دقیقاً ${toFaDigits(r.filledNow ?? 0)} نفر دیگر فراخوان شدند؛ ${toFaDigits(r.totalUnscheduled ?? 0)} نفر هنوز بدون نوبت‌اند.` : "ظرفیت این روز پر است."); }} className="primary-button"><Wand2 className="h-3.5 w-3.5" />{willCallCount > 0 ? `فراخوان خودکار ${toFaDigits(willCallCount)} نفر` : "ظرفیت پر است"}</button>
-                        {autoOnDay.length > 0 && <button type="button" disabled={busy} onClick={() => run({ action: "CLEAR_DAY_AUTO_SCHEDULE", contractId: contract.id, date: quota.date })} className="secondary-button text-rose-600"><Unlock className="h-3.5 w-3.5" />آزادسازی نوبت‌های خودکار ({toFaDigits(autoOnDay.length)})</button>}
+                        <button type="button" disabled={busy || willCallCount === 0} onClick={async () => { const r = await run({ action: "RUN_DAY_AUTO_SCHEDULE", contractId: contract.id, contractServerId: contract.serverId, quotaId: quota.id, sendCallSms: true }); const meta = (r as { meta?: { filledNow?: number; stillUnscheduled?: number } })?.meta ?? r; flash(willCallCount > 0 ? `دقیقاً ${toFaDigits(Number(meta?.filledNow ?? 0))} نفر توزیع شدند؛ ${toFaDigits(Number(meta?.stillUnscheduled ?? 0))} نفر هنوز بدون نوبت‌اند.` : "ظرفیت این روز پر است."); }} className="primary-button"><Wand2 className="h-3.5 w-3.5" />{willCallCount > 0 ? `فراخوان خودکار ${toFaDigits(willCallCount)} نفر` : "ظرفیت پر است"}</button>
+                        <button type="button" disabled={busy} onClick={async () => { const r = await run({ action: "AUTO_DISTRIBUTE_ALL_DAY_QUOTAS", contractId: contract.id, contractServerId: contract.serverId, sendCallSms: true }); const meta = (r as { meta?: { totalFilled?: number; stillUnscheduled?: number } })?.meta ?? r; flash(`توزیع چندروزه: ${toFaDigits(Number(meta?.totalFilled ?? 0))} نفر؛ ${toFaDigits(Number(meta?.stillUnscheduled ?? 0))} هنوز بدون نوبت.`); }} className="secondary-button" title="همهٔ سقف‌های آینده">توزیع همهٔ روزها</button>
+                        {autoOnDay.length > 0 && <button type="button" disabled={busy} onClick={() => run({ action: "CLEAR_DAY_AUTO_SCHEDULE", contractId: contract.id, contractServerId: contract.serverId, date: quota.date })} className="secondary-button text-rose-600"><Unlock className="h-3.5 w-3.5" />آزادسازی نوبت‌های خودکار ({toFaDigits(autoOnDay.length)})</button>}
                       </div>
                     </div>
                   );
@@ -2511,7 +2785,7 @@ export function CorporateContractsHub({ snapshot, initialTab = "people", onActio
               </div>
             </div>
 
-            <form onSubmit={async (e) => { e.preventDefault(); if (!/^\d{4}-\d{2}-\d{2}$/.test(qDate)) { flash("تاریخ معتبر انتخاب کنید."); return; } await run({ action: "UPSERT_DAY_QUOTA", contractId: contract.id, date: qDate, totalCap: Number(qCap) || 20, genderFilter: qGender, fillFormula: qFormula, notes: qNotes }); setQNotes(""); flash("سقف و فرمول روز ذخیره شد."); }} className="space-y-3.5 rounded-2xl border border-slate-200 bg-white p-5 lg:col-span-5">
+            <form onSubmit={async (e) => { e.preventDefault(); if (!/^\d{4}-\d{2}-\d{2}$/.test(qDate)) { flash("تاریخ معتبر انتخاب کنید."); return; } await run({ action: "UPSERT_DAY_QUOTA", contractId: contract.id, contractServerId: contract.serverId, date: qDate, totalCap: Number(qCap) || 20, genderFilter: qGender, fillFormula: qFormula, notes: qNotes }); setQNotes(""); flash("سقف و فرمول روز ذخیره شد."); }} className="space-y-3.5 rounded-2xl border border-slate-200 bg-white p-5 lg:col-span-5">
               <h2 className="text-sm font-bold text-slate-800">تعریف سقف و فرمول یک روز</h2>
               <div className="grid grid-cols-2 gap-3"><label className="app-label">تاریخ مراجعه<PersianDateField className="mt-1" value={qDate} onChange={setQDate} showHolidays placeholder="انتخاب تاریخ مراجعه" aria-label="تاریخ مراجعه" /></label><label className="app-label">سقف نفرات<AppInput type="number" min={1} max={200} required value={qCap} onChange={(e) => setQCap(e.target.value)} className="app-input mt-1 text-xs" /></label></div>
               <label className="app-label">شرط جنسیت روز<select value={qGender} onChange={(e) => setQGender(e.target.value as "همه" | "مرد" | "زن")} className="app-select mt-1 w-full text-xs"><option value="مرد">فقط آقایان</option><option value="زن">فقط بانوان</option><option value="همه">همه</option></select></label>
@@ -2545,7 +2819,7 @@ export function CorporateContractsHub({ snapshot, initialTab = "people", onActio
                       <td className="py-2.5"><div className="flex flex-wrap items-center gap-1.5">
                         <button type="button" disabled={busy} onClick={() => openEditMember(m)} className="secondary-button !px-1.5 py-1" aria-label={`ویرایش ${m.fullName}`} title="ویرایش"><Pencil className="h-3.5 w-3.5 text-slate-600" /></button>
                         {canDeleteContractMember(m) && <button type="button" disabled={busy} onClick={() => void deleteMember(m)} className="secondary-button !px-1.5 py-1 text-rose-700" aria-label={`حذف ${m.fullName}`} title="حذف"><Trash2 className="h-3.5 w-3.5" /></button>}
-                        <button type="button" disabled={busy} onClick={async () => { await run({ action: "PIN_MEMBER_DATE", contractId: contract.id, memberId: m.id, date: pinDateDraft }); flash(`نوبت دستی «${m.fullName}» ثبت شد.`); }} className="secondary-button !px-1.5 py-1" aria-label={`فیکس نوبت ${m.fullName}`} title="فیکس در این تاریخ"><Pin className="h-3.5 w-3.5 text-purple-600" /></button>
+                        <button type="button" disabled={busy} onClick={async () => { await run({ action: "PIN_MEMBER_DATE", contractId: contract.id, memberId: m.id, memberServerId: m.serverId, date: pinDateDraft, sendCallSms: true }); flash(`نوبت دستی «${m.fullName}» ثبت شد.`); }} className="secondary-button !px-1.5 py-1" aria-label={`فیکس نوبت ${m.fullName}`} title="فیکس در این تاریخ + SMS"><Pin className="h-3.5 w-3.5 text-purple-600" /></button>
                         {m.appointmentStatus !== "unscheduled" && m.appointmentStatus !== "visit_done" && !m.linkedPatientId && <button type="button" disabled={busy} onClick={async () => { const r = await run({ action: "ADMIT_CONTRACT_MEMBER_TO_CLINIC", contractId: contract.id, memberId: m.id, memberServerId: m.serverId }); const pkg = resolvePathwayDisplayTitle(m.assignedPathwayCode, m.assignedPathwayTitle); flash(`«${m.fullName}» با مسیر «${pkg}» وارد جریان کلینیک شد.`); const pid = String(r?.createdPatientId ?? ""); const local = snapshot.patients.find((p) => p.serverId === pid); if (local) onOpenPatientRecord(local.id); }} className="secondary-button !px-1.5 border-teal-200 bg-teal-50 py-1 text-teal-800" aria-label={`پذیرش ${m.fullName}`} title="پذیرش به کلینیک"><UserCheck className="h-3.5 w-3.5" /></button>}
                         {m.linkedPatientId && <button type="button" onClick={() => onOpenPatientRecord(m.linkedPatientId!)} className="secondary-button !px-1.5 py-1 text-teal-700" aria-label={`پرونده ${m.fullName}`} title="پرونده"><ExternalLink className="h-3.5 w-3.5" /></button>}
                       </div></td>
@@ -2570,6 +2844,17 @@ export function CorporateContractsHub({ snapshot, initialTab = "people", onActio
       {/* Step 4 — funnel + sms */}
       {tab === "funnel" && (
         <div className="space-y-5 rounded-b-2xl border border-t-0 border-slate-200 bg-slate-50/40 p-4">
+          {stats && (stats.smsDelayed > 0 || stats.staleStage > 0) && (
+            <div className="rounded-xl border border-amber-300 bg-amber-50 px-3.5 py-2.5 text-xs text-amber-950">
+              <strong className="font-extrabold">هشدار قیف:</strong>{" "}
+              {stats.smsDelayed > 0 && (
+                <span>{toFaDigits(stats.smsDelayed)} نفر بیش از ۴۸ ساعت پس از SMS بدون پیشرفت · </span>
+              )}
+              {stats.staleStage > 0 && (
+                <span>{toFaDigits(stats.staleStage)} نفر در مرحلهٔ رهاکرده</span>
+              )}
+            </div>
+          )}
           {/* ۸ کارت = دو ردیف۴تایی در lg+؛ پیامک‌نشده مخاطب اصلی دعوت گروهی است */}
           <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
             {([
@@ -3071,6 +3356,15 @@ export function CorporateContractsHub({ snapshot, initialTab = "people", onActio
             {editingMember.linkedPatientId ? (
               <p className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-[11px] text-amber-900">این عضو پذیرش شده است؛ تغییر مسیر فقط از تب نوبت‌دهی (تعیین دستی) انجام می‌شود.</p>
             ) : null}
+            <div className="space-y-1.5 rounded-xl border border-slate-100 bg-slate-50/80 p-3">
+              <p className="text-[11px] font-bold text-slate-800">مراجعات بیمارستان</p>
+              <p className="text-[10px] text-slate-500">فقط‌خواندنی — همگام از بخش مراجعات HIS همین قرارداد.</p>
+              <HisReceptionTimeline
+                items={memberHisReceptions}
+                loading={memberHisLoading}
+                error={memberHisError}
+              />
+            </div>
             <div className="flex gap-2 pt-1">
               <button type="submit" disabled={busy} className="primary-button flex-1 justify-center">ذخیره تغییرات</button>
               <button type="button" onClick={() => setEditingMember(null)} className="secondary-button">انصراف</button>

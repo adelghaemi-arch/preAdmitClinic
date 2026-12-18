@@ -34,7 +34,7 @@ export function fontScalePercentLabel(scale: number): string {
   return `${toFaDigits(Math.round(clampFontScale(scale) * 100))}٪`;
 }
 
-/** فقط متغیر CSS — font-size روی main اعمال می‌شود تا هدر نپرد */
+/** فقط متغیر CSS — main با zoom مقیاس می‌شود تا هدر/کنترل نپرد */
 export function applyUiFontScale(scale: number): number {
   const next = clampFontScale(scale);
   if (typeof document !== "undefined") {

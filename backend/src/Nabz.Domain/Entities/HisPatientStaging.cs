@@ -14,7 +14,7 @@ public class HisPatientStaging : EntityBase
 {
     public Guid ClinicId { get; set; }
     public Clinic Clinic { get; set; } = null!;
-    /// <summary>شناسهٔ دیتابیس بیمار در HIS</summary>
+    /// <summary>کلید PersonMatch: معمولاً {InsuranceExternalId}:{NationalId} — نه ReceptionId.</summary>
     public string ExternalId { get; set; } = string.Empty;
     /// <summary>شناسهٔ دیتابیس بیمهٔ HIS که فید با آن فیلتر شده</summary>
     public string HisInsuranceExternalId { get; set; } = string.Empty;

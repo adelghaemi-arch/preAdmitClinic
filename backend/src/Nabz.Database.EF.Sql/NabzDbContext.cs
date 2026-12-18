@@ -25,9 +25,16 @@ public class NabzDbContext : DbContext
     public DbSet<HisInsurance> HisInsurances => Set<HisInsurance>();
     public DbSet<HisExternalValueMap> HisExternalValueMaps => Set<HisExternalValueMap>();
     public DbSet<HisPatientStaging> HisPatientStagings => Set<HisPatientStaging>();
+    public DbSet<HisReception> HisReceptions => Set<HisReception>();
+    public DbSet<HisCatalogItem> HisCatalogItems => Set<HisCatalogItem>();
+    public DbSet<HisReceptionResult> HisReceptionResults => Set<HisReceptionResult>();
+    public DbSet<PacsStudy> PacsStudies => Set<PacsStudy>();
+    public DbSet<CompanionLink> CompanionLinks => Set<CompanionLink>();
     public DbSet<CorporateContract> CorporateContracts => Set<CorporateContract>();
     public DbSet<ContractSupervisor> ContractSupervisors => Set<ContractSupervisor>();
     public DbSet<ContractMember> ContractMembers => Set<ContractMember>();
+    public DbSet<ContractDayQuota> ContractDayQuotas => Set<ContractDayQuota>();
+    public DbSet<DayVisitStation> DayVisitStations => Set<DayVisitStation>();
     public DbSet<ContractPathwayRule> ContractPathwayRules => Set<ContractPathwayRule>();
     public DbSet<PathwayDefinition> PathwayDefinitions => Set<PathwayDefinition>();
     public DbSet<PathwayStationDef> PathwayStationDefs => Set<PathwayStationDef>();
@@ -36,6 +43,7 @@ public class NabzDbContext : DbContext
     public DbSet<Patient> Patients => Set<Patient>();
     public DbSet<PatientProfileRevision> PatientProfileRevisions => Set<PatientProfileRevision>();
     public DbSet<FormDefinition> FormDefinitions => Set<FormDefinition>();
+    public DbSet<FormChannelPointer> FormChannelPointers => Set<FormChannelPointer>();
     public DbSet<FormSection> FormSections => Set<FormSection>();
     public DbSet<FormItem> FormItems => Set<FormItem>();
     public DbSet<FormResponse> FormResponses => Set<FormResponse>();
@@ -53,6 +61,9 @@ public class NabzDbContext : DbContext
     public DbSet<SmsCampaignTemplate> SmsCampaignTemplates => Set<SmsCampaignTemplate>();
     public DbSet<ReportTemplate> ReportTemplates => Set<ReportTemplate>();
     public DbSet<ApiAbuseIncident> ApiAbuseIncidents => Set<ApiAbuseIncident>();
+    public DbSet<StaffNotice> StaffNotices => Set<StaffNotice>();
+    public DbSet<SpecialistChartReadModel> SpecialistChartReadModels => Set<SpecialistChartReadModel>();
+    public DbSet<ClinicalChartSummaryReadModel> ClinicalChartSummaryReadModels => Set<ClinicalChartSummaryReadModel>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
@@ -181,6 +192,78 @@ public class NabzDbContext : DbContext
             e.HasIndex(x => new { x.ClinicId, x.HisInsuranceExternalId });
         });
 
+        modelBuilder.Entity<HisReception>(e =>
+        {
+            e.HasOne(x => x.Clinic).WithMany().HasForeignKey(x => x.ClinicId);
+            e.HasOne(x => x.Person).WithMany().HasForeignKey(x => x.PersonId).OnDelete(DeleteBehavior.NoAction);
+            e.Property(x => x.HisInsuranceExternalId).HasMaxLength(64).IsRequired();
+            e.Property(x => x.ExternalReceptionId).HasMaxLength(64).IsRequired();
+            e.Property(x => x.NationalId).HasMaxLength(20);
+            e.Property(x => x.FirstName).HasMaxLength(100).IsRequired();
+            e.Property(x => x.LastName).HasMaxLength(100).IsRequired();
+            e.Property(x => x.PhoneRaw).HasMaxLength(32);
+            e.Property(x => x.GenderRaw).HasMaxLength(100);
+            e.HasIndex(x => new { x.ClinicId, x.HisInsuranceExternalId, x.ExternalReceptionId }).IsUnique();
+            e.HasIndex(x => new { x.ClinicId, x.HisInsuranceExternalId, x.ReceptionDate });
+        });
+
+        modelBuilder.Entity<HisCatalogItem>(e =>
+        {
+            e.HasOne(x => x.Clinic).WithMany().HasForeignKey(x => x.ClinicId);
+            e.Property(x => x.Kind).HasMaxLength(32).IsRequired();
+            e.Property(x => x.ExternalId).HasMaxLength(64).IsRequired();
+            e.Property(x => x.Code).HasMaxLength(64);
+            e.Property(x => x.Title).HasMaxLength(400).IsRequired();
+            e.Property(x => x.ParentExternalId).HasMaxLength(64);
+            e.Property(x => x.SecondaryExternalId).HasMaxLength(64);
+            e.Property(x => x.SourceSystem).HasMaxLength(32);
+            e.HasIndex(x => new { x.ClinicId, x.Kind, x.ExternalId }).IsUnique();
+            e.HasIndex(x => new { x.ClinicId, x.Kind, x.IsActive });
+        });
+
+        modelBuilder.Entity<HisReceptionResult>(e =>
+        {
+            e.HasOne(x => x.Clinic).WithMany().HasForeignKey(x => x.ClinicId);
+            e.Property(x => x.ExternalReceptionId).HasMaxLength(64).IsRequired();
+            e.Property(x => x.ExternalLineId).HasMaxLength(64).IsRequired();
+            e.Property(x => x.ServiceExternalId).HasMaxLength(64);
+            e.Property(x => x.Title).HasMaxLength(400).IsRequired();
+            e.Property(x => x.DomainRaw).HasMaxLength(200);
+            e.Property(x => x.StatusRaw).HasMaxLength(100);
+            e.Property(x => x.ValueRaw).HasMaxLength(1000);
+            e.HasIndex(x => new { x.ClinicId, x.ExternalReceptionId, x.ExternalLineId }).IsUnique();
+            e.HasIndex(x => new { x.ClinicId, x.ExternalReceptionId });
+        });
+
+        // اسکلت PACS — فقط‌خواندنی؛ بدون ادغام صف
+        modelBuilder.Entity<PacsStudy>(e =>
+        {
+            e.Property(x => x.Id).ValueGeneratedNever();
+            e.HasOne(x => x.Clinic).WithMany().HasForeignKey(x => x.ClinicId).OnDelete(DeleteBehavior.NoAction);
+            e.HasOne(x => x.Patient).WithMany().HasForeignKey(x => x.PatientId).OnDelete(DeleteBehavior.NoAction);
+            e.Property(x => x.ExternalStudyId).HasMaxLength(128).IsRequired();
+            e.Property(x => x.Modality).HasMaxLength(16).IsRequired();
+            e.Property(x => x.TitleFa).HasMaxLength(400).IsRequired();
+            e.Property(x => x.Status).HasMaxLength(32).IsRequired();
+            e.Property(x => x.SourceSystem).HasMaxLength(32).IsRequired();
+            e.HasIndex(x => new { x.ClinicId, x.ExternalStudyId }).IsUnique();
+            e.HasIndex(x => x.PatientId);
+        });
+
+        // موج ۹ — لینک همراه به پرونده
+        modelBuilder.Entity<CompanionLink>(e =>
+        {
+            e.Property(x => x.Id).ValueGeneratedNever();
+            e.HasOne(x => x.CompanionUser).WithMany().HasForeignKey(x => x.CompanionUserId)
+                .OnDelete(DeleteBehavior.NoAction);
+            e.HasOne(x => x.Patient).WithMany().HasForeignKey(x => x.PatientId)
+                .OnDelete(DeleteBehavior.Cascade);
+            e.Property(x => x.Relationship).HasMaxLength(32).IsRequired();
+            e.Property(x => x.Permission).HasMaxLength(16).IsRequired();
+            e.HasIndex(x => new { x.CompanionUserId, x.PatientId }).IsUnique();
+            e.HasIndex(x => x.PatientId);
+        });
+
         modelBuilder.Entity<CorporateContract>(e =>
         {
             e.Property(x => x.PartnerLogoStorageKey).HasMaxLength(500);
@@ -198,6 +281,29 @@ public class NabzDbContext : DbContext
             e.HasOne(x => x.Person).WithMany().HasForeignKey(x => x.PersonId).OnDelete(DeleteBehavior.Restrict);
         });
 
+        modelBuilder.Entity<ContractDayQuota>(e =>
+        {
+            e.Property(x => x.Id).ValueGeneratedNever();
+            e.Property(x => x.GenderFilter).HasMaxLength(16).IsRequired();
+            e.Property(x => x.FillFormula).HasMaxLength(32).IsRequired();
+            e.Property(x => x.Notes).HasMaxLength(512);
+            e.HasOne(x => x.Contract).WithMany().HasForeignKey(x => x.ContractId);
+            e.HasIndex(x => new { x.ContractId, x.Date }).IsUnique();
+        });
+
+        modelBuilder.Entity<DayVisitStation>(e =>
+        {
+            e.Property(x => x.Id).ValueGeneratedNever();
+            e.Property(x => x.RoomCode).HasMaxLength(64).IsRequired();
+            e.Property(x => x.TitleFa).HasMaxLength(256).IsRequired();
+            e.Property(x => x.Status).HasMaxLength(32).IsRequired();
+            // NoAction — جلوگیری از multiple cascade paths روی SQL Server
+            e.HasOne(x => x.Clinic).WithMany().HasForeignKey(x => x.ClinicId).OnDelete(DeleteBehavior.NoAction);
+            e.HasOne(x => x.Patient).WithMany().HasForeignKey(x => x.PatientId).OnDelete(DeleteBehavior.NoAction);
+            e.HasIndex(x => new { x.PatientId, x.VisitDate, x.StepOrder }).IsUnique();
+            e.HasIndex(x => new { x.ClinicId, x.RoomCode, x.VisitDate, x.Status });
+        });
+
         modelBuilder.Entity<ContractMember>(e =>
         {
             e.HasOne(x => x.Contract).WithMany(x => x.Members).HasForeignKey(x => x.ContractId);
@@ -206,6 +312,7 @@ public class NabzDbContext : DbContext
             // در یک قرارداد یک Person تکراری مجاز نیست
             e.HasIndex(x => new { x.ContractId, x.PersonId }).IsUnique();
             e.Property(x => x.IntroducedMobile).HasMaxLength(20);
+            e.Property(x => x.AppointmentStatus).HasMaxLength(32).IsRequired();
         });
 
         modelBuilder.Entity<Patient>(e =>
@@ -240,11 +347,24 @@ public class NabzDbContext : DbContext
             e.HasIndex(x => new { x.ClinicId, x.Kind, x.Code, x.Version })
                 .IsUnique()
                 .HasFilter("[OwnerUserId] IS NULL");
-            // فرم اختصاصی پزشک
+            // فرم اختصاصی پزشک (legacy)
             e.HasIndex(x => new { x.ClinicId, x.Kind, x.Code, x.Version, x.OwnerUserId })
                 .IsUnique()
                 .HasFilter("[OwnerUserId] IS NOT NULL");
             e.HasIndex(x => new { x.ClinicId, x.Kind, x.SortOrder });
+        });
+
+        modelBuilder.Entity<FormChannelPointer>(e =>
+        {
+            e.Property(x => x.Id).ValueGeneratedNever();
+            e.Property(x => x.Code).HasMaxLength(128).IsRequired();
+            e.HasIndex(x => new { x.ClinicId, x.Kind, x.Code }).IsUnique();
+            e.HasOne(x => x.ActiveFormDefinition).WithMany()
+                .HasForeignKey(x => x.ActiveFormDefinitionId)
+                .OnDelete(DeleteBehavior.Restrict);
+            e.HasOne(x => x.PreviewFormDefinition).WithMany()
+                .HasForeignKey(x => x.PreviewFormDefinitionId)
+                .OnDelete(DeleteBehavior.Restrict);
         });
 
         modelBuilder.Entity<FormSection>(e =>
@@ -264,6 +384,7 @@ public class NabzDbContext : DbContext
         {
             // Id از EntityBase کلاینت‌ساید است؛ ValueGeneratedOnAdd باعث state غلط و 409 روی insert می‌شد
             e.Property(x => x.Id).ValueGeneratedNever();
+            e.Property(x => x.FormCode).HasMaxLength(128).IsRequired();
             e.HasOne(x => x.Patient).WithMany().HasForeignKey(x => x.PatientId);
             e.HasOne(x => x.Form).WithMany().HasForeignKey(x => x.FormId);
             e.HasOne(x => x.Visit).WithMany(x => x.Responses).HasForeignKey(x => x.VisitId)
@@ -276,6 +397,13 @@ public class NabzDbContext : DbContext
             e.HasIndex(x => new { x.PatientId, x.FormId, x.AuthorUserId, x.VisitId })
                 .IsUnique()
                 .HasFilter("[AuthorUserId] IS NOT NULL AND [VisitId] IS NOT NULL");
+            // LatestSubmitted پیش‌پذیرش
+            e.HasIndex(x => new { x.PatientId, x.Status })
+                .HasDatabaseName("IX_FormResponses_Preadmit_Patient_Status")
+                .HasFilter("[AuthorUserId] IS NULL AND [VisitId] IS NULL");
+            e.HasIndex(x => new { x.PatientId, x.FormCode, x.Status })
+                .HasDatabaseName("IX_FormResponses_Preadmit_Patient_Code_Status")
+                .HasFilter("[AuthorUserId] IS NULL AND [VisitId] IS NULL");
         });
 
         modelBuilder.Entity<FormAnswer>(e =>
@@ -291,6 +419,8 @@ public class NabzDbContext : DbContext
         {
             e.Property(x => x.Id).ValueGeneratedNever();
             e.HasOne(x => x.Patient).WithMany().HasForeignKey(x => x.PatientId);
+            e.Property(x => x.ExternalHisReceptionId).HasMaxLength(64);
+            e.Property(x => x.HisInsuranceExternalId).HasMaxLength(64);
             // حداکثر یک visit باز per بیمار در کلینیک
             e.HasIndex(x => new { x.ClinicId, x.PatientId })
                 .IsUnique()
@@ -309,22 +439,31 @@ public class NabzDbContext : DbContext
         modelBuilder.Entity<IntakeDocumentGroup>(e =>
         {
             e.HasOne(x => x.Patient).WithMany().HasForeignKey(x => x.PatientId);
+            e.HasIndex(x => new { x.PatientId, x.UploadedAt })
+                .HasDatabaseName("IX_IntakeDocumentGroups_Patient_UploadedAt");
         });
 
         modelBuilder.Entity<IntakeDocumentFile>(e =>
         {
             e.HasOne(x => x.Group).WithMany(x => x.Files).HasForeignKey(x => x.GroupId);
+            e.HasIndex(x => x.GroupId)
+                .HasDatabaseName("IX_IntakeDocumentFiles_Group_Active")
+                .HasFilter("[DeletedAt] IS NULL");
         });
 
         modelBuilder.Entity<PatientPhoto>(e =>
         {
             e.HasOne(x => x.Patient).WithMany().HasForeignKey(x => x.PatientId);
             e.Property(x => x.MimeType).HasMaxLength(100);
+            e.HasIndex(x => new { x.PatientId, x.Kind, x.DeletedAt })
+                .HasDatabaseName("IX_PatientPhotos_Patient_Kind_Deleted");
         });
 
         modelBuilder.Entity<GpsPoint>(e =>
         {
             e.HasOne(x => x.Patient).WithMany().HasForeignKey(x => x.PatientId);
+            e.HasIndex(x => new { x.PatientId, x.CapturedAt })
+                .HasDatabaseName("IX_GpsPoints_Patient_CapturedAt");
         });
 
         modelBuilder.Entity<FraudCaptureSession>(e =>
@@ -410,6 +549,44 @@ public class NabzDbContext : DbContext
             e.Property(x => x.Severity).HasMaxLength(32).IsRequired();
             e.Property(x => x.Detail).HasMaxLength(500);
             e.Property(x => x.AcknowledgedBy).HasMaxLength(120);
+        });
+
+        modelBuilder.Entity<StaffNotice>(e =>
+        {
+            e.HasOne(x => x.Clinic).WithMany().HasForeignKey(x => x.ClinicId).IsRequired(false)
+                .OnDelete(DeleteBehavior.NoAction);
+            e.HasOne(x => x.Patient).WithMany().HasForeignKey(x => x.PatientId).IsRequired(false)
+                .OnDelete(DeleteBehavior.NoAction);
+            e.Property(x => x.Kind).HasMaxLength(64).IsRequired();
+            e.Property(x => x.Title).HasMaxLength(200).IsRequired();
+            e.Property(x => x.Body).HasMaxLength(1000).IsRequired();
+            e.Property(x => x.AudienceRoles).HasMaxLength(64).IsRequired();
+            e.HasIndex(x => new { x.Acknowledged, x.CreatedAt });
+            e.HasIndex(x => new { x.Kind, x.PatientId, x.Acknowledged });
+        });
+
+        modelBuilder.Entity<SpecialistChartReadModel>(e =>
+        {
+            e.Property(x => x.Id).ValueGeneratedNever();
+            e.HasOne(x => x.Patient).WithMany().HasForeignKey(x => x.PatientId)
+                .OnDelete(DeleteBehavior.Cascade);
+            e.HasIndex(x => x.PatientId).IsUnique();
+            e.Property(x => x.ChartJson).IsRequired();
+        });
+
+        modelBuilder.Entity<ClinicalChartSummaryReadModel>(e =>
+        {
+            e.Property(x => x.Id).ValueGeneratedNever();
+            e.HasOne(x => x.Patient).WithMany().HasForeignKey(x => x.PatientId)
+                .OnDelete(DeleteBehavior.Cascade);
+            e.HasIndex(x => x.ResponseId).IsUnique();
+            e.HasIndex(x => x.VisitId);
+            e.HasIndex(x => new { x.PatientId, x.VisitId });
+            e.HasIndex(x => x.FormId);
+            e.Property(x => x.FormCode).HasMaxLength(128).IsRequired();
+            e.Property(x => x.FormTitle).HasMaxLength(256).IsRequired();
+            e.Property(x => x.Status).HasMaxLength(32).IsRequired();
+            e.Property(x => x.SummaryJson).IsRequired();
         });
     }
 }

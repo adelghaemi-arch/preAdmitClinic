@@ -31,13 +31,18 @@ export function JourneyIntroPage({ snapshot, patientId, onContinue, onAction, bu
   }
 
   const membership = findActiveContractMembership(snapshot.contracts, patient.nationalId);
+  const clinicRow =
+    snapshot.platform.clinics.find((c) => c.isCurrentTenant) ?? snapshot.platform.clinics[0];
+  const coordinationPhone =
+    clinicRow?.preAdmitSupportPhone?.trim() ||
+    clinicRow?.adminPhone?.trim() ||
+    snapshot.platform.settings.supportPhone?.trim() ||
+    "";
   const stages = buildHealthRoadmap(patient, membership?.member ?? null, {
-    pathways: snapshot.pathways,
-    rooms: snapshot.rooms,
+    catalog: { pathways: snapshot.pathways, rooms: snapshot.rooms },
+    coordinationPhone,
   });
-  const clinicName =
-    snapshot.platform.clinics.find((c) => c.isCurrentTenant)?.name ??
-    snapshot.platform.clinics[0]?.name;
+  const clinicName = clinicRow?.name;
   const gpsTrackingEnabled = snapshot.platform?.settings?.featureFlags?.gpsTracking !== false;
 
   const startEvidenceFromDistance = (coords: { lat: number; lon: number; accuracy: number }) => {

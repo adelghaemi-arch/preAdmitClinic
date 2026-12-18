@@ -21,6 +21,7 @@
 | 8 | [`integration-id-map-and-glossary.md`](integration-id-map-and-glossary.md) | واژه‌نامه، نقشهٔ شناسه، قرارداد View/SP |
 | 9 | [`integration-data-request-his-pacs.md`](integration-data-request-his-pacs.md) | درخواست داده یکجا HIS/LIS/PACS (ورود→ترخیص بالینی، بدون مالی) |
 | 10 | [`integration-data-request-pacs-only.md`](integration-data-request-pacs-only.md) | درخواست داده فقط-PACS و تجمیع دوطرفه |
+| 11 | [`integration-his-view-reality-map.md`](integration-his-view-reality-map.md) | تحلیل واقعی ویوهای HIS؛ فایل‌اول+کدملی؛ HisReception (داخلی) |
 
 ---
-**ناوبری:** [مستندات — ایندکس](../README.md) · [بخش‌های عملیاتی آماده →](operational-ready-modules.md) · [برنامه استراتژیک →](platform-strategic-plan.md) · [یکپارچه‌سازی HIS/PACS →](integration-id-map-and-glossary.md) · [دیپلوی →](server-deploy.md) · [ماتریس تست →](pre-release-test-matrix.md) · [Unit Test →](unit-test-scenarios.md)
+**ناوبری:** [مستندات — ایندکس](../README.md) · [بخش‌های عملیاتی آماده →](operational-ready-modules.md) · [برنامه استراتژیک →](platform-strategic-plan.md) · [یکپارچه‌سازی HIS/PACS →](integration-id-map-and-glossary.md) · [تحلیل ویوهای HIS →](integration-his-view-reality-map.md) · [دیپلوی →](server-deploy.md) · [ماتریس تست →](pre-release-test-matrix.md) · [Unit Test →](unit-test-scenarios.md)

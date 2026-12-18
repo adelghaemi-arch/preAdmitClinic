@@ -1,7 +1,7 @@
 /*
  File: frontend/my/src/components/ClinicalFormFillPanel.tsx
- Description: پنل مشترک تکمیل فرم بالینی — صف، hydrate، draft/submit؛ حالت hub و chart
- Parent Dependencies: lib/api/clinical-forms, lib/clinical-form-engine, form-engine
+ Description: پنل تکمیل فرم بالینی — صف، ویزارد/یکجا، draft/submit، لغو انتخاب، حافظهٔ متنی
+ Parent Dependencies: clinical-forms, clinical-form-engine, clinical-field-memory, clinical-form-view-mode
  */
 
 import React, {
@@ -15,7 +15,22 @@ import React, {
 } from "react";
 import { AppInput, AppTextarea } from "@/components/AppInput";
 import { ClinicalOptionSearchSelect } from "@/components/ClinicalOptionSearchSelect";
-import { CheckCircle2, Loader2, Minimize2, Users } from "lucide-react";
+import {
+  CheckCircle2,
+  ChevronLeft,
+  ChevronRight,
+  Cloud,
+  CloudOff,
+  FilePenLine,
+  LayoutList,
+  Loader2,
+  Minimize2,
+  Send,
+  Stethoscope,
+  UserX,
+  Users,
+} from "lucide-react";
+import { ClinicalFillStatusTip, ClinicalIconTip } from "./ClinicalIconTip";
 import type { FormAnswer, FormAnswerValue, FormDefinition, PatientFullDto } from "@/types/clinic";
 import {
   closeClinicalVisit,
@@ -33,24 +48,53 @@ import {
   clinicalNumberQuickTips,
   filterFilledPeerAnswers,
   mergePrefillAnswers,
+  isClinicalSilentAutoMeta,
   resolveClinicalAutoFill,
   sortClinicalFormQueue,
+  stripSpuriousGuidFromPersonnelAnswers,
+  validateClinicalFormSubmit,
   type ClinicalSessionContext,
 } from "@/lib/clinical-form-engine";
 import { buildContext, isItemVisible, upsertAnswer } from "@/lib/form-engine";
+import { ApiError } from "@/lib/api/http";
 import { iranLocalDayOffset } from "@/lib/date-iso";
 import { formatFaDate, toFaDigits } from "@/lib/persian";
+import { formatBirthIsoWithAge, isBirthDateFieldMeta } from "@/lib/person-identity";
+import { readUsername } from "@/lib/auth";
+import {
+  clinicalFieldMemoryConceptKey,
+  listClinicalFieldSuggestions,
+  rememberClinicalFieldValue,
+  toggleClinicalSelectValue,
+  toggleClinicalYnCode,
+} from "@/lib/clinical-field-memory";
+import {
+  clampClinicalSectionIndex,
+  filterClinicalFillSections,
+  resolveClinicalFormViewMode,
+  writeClinicalFormViewMode,
+  type ClinicalFormViewMode,
+} from "@/lib/clinical-form-view-mode";
 
 function isClinicalAnswerFilled(ans: FormAnswer | undefined): boolean {
   if (!ans) return false;
   return Boolean(ans.valueCode?.trim() || ans.valueRaw?.trim());
 }
 
-function clinicalItemShellClass(filled: boolean): string {
-  // پر: لبه سبز و زمینه ملایم؛ خالی: لبه کهربایی تا در یک نگاه پیدا باشد
-  return filled
-    ? "rounded-xl border border-[#9cc9b0] bg-[#f3faf6] px-2.5 py-2"
-    : "rounded-xl border border-dashed border-amber-300 bg-amber-50/40 px-2.5 py-2";
+function clinicalItemShellClass(filled: boolean, opts?: { pulse?: boolean; required?: boolean }): string {
+  const pulse = Boolean(opts?.pulse);
+  const required = Boolean(opts?.required);
+  // scroll-mb تا فوکوس فیلد زیر نوار چسبان ارسال نماند
+  // اجباریِ خالی → نارنجی پررنگ؛ اختیاریِ خالی → کهربایی ملایم؛ پر → سبز
+  const base = filled
+    ? "scroll-mb-20 rounded-xl border border-[#9cc9b0] bg-[#f3faf6] px-2.5 py-2 lg:scroll-mb-16"
+    : required
+      ? "scroll-mb-20 rounded-xl border-2 border-dashed border-orange-400 bg-orange-50 px-2.5 py-2 lg:scroll-mb-16"
+      : "scroll-mb-20 rounded-xl border border-dashed border-amber-300 bg-amber-50/40 px-2.5 py-2 lg:scroll-mb-16";
+  // تپش پس از تلاش ارسال — همان تم نارنجی اجباری
+  return pulse
+    ? `${base} z-[1] border-orange-500 bg-orange-100 shadow-[0_0_0_3px_rgba(249,115,22,0.4)] animate-pulse`
+    : base;
 }
 
 export interface ClinicalFormFillPanelHandle {
@@ -138,6 +182,11 @@ export const ClinicalFormFillPanel = forwardRef<
   // UC-SPC-19 — نمایش عمدی آیتم‌های مخفی مخاطب برای همین پاسخ ویزیت
   const [includeAudienceHidden, setIncludeAudienceHidden] = useState(false);
   const [dirty, setDirty] = useState(false);
+  // UC-SPC-27 — مرحله‌ای مثل پیش‌پذیرش یا یکجا؛ ترجیح محلی پزشک
+  const [viewMode, setViewMode] = useState<ClinicalFormViewMode>("flat");
+  const [sectionIndex, setSectionIndex] = useState(0);
+  /** کد فیلد اجباری خالی — اسکرول + تپش */
+  const [pulseFieldCode, setPulseFieldCode] = useState<string | null>(null);
 
   const dirtyRef = useRef(false);
   const answersRef = useRef(answers);
@@ -265,7 +314,8 @@ export const ClinicalFormFillPanel = forwardRef<
             });
           }
         }
-        setAnswers(withAuto);
+        // GUID شناسه پرونده روی «شماره پرسنلی» (concept مشترک قدیمی) را خالی کن
+        setAnswers(stripSpuriousGuidFromPersonnelAnswers(withAuto, def.items));
         markDirty(false);
         onActiveMetaChange?.({
           formId,
@@ -297,9 +347,28 @@ export const ClinicalFormFillPanel = forwardRef<
     async (submit: boolean, overrideFlag?: boolean): Promise<boolean> => {
       const m = metaRef.current;
       if (!m.formDef || !m.visitId || !m.patientId || !m.activeFormId) return false;
+
+      const hiddenOn = overrideFlag ?? m.includeAudienceHidden;
+      // ارسال نهایی: اول در کلاینت — نه 500 مبهم بعد از سرور
+      if (submit) {
+        const gate = validateClinicalFormSubmit(m.formDef, answersRef.current, patient, {
+          visibleCodes: m.visibleCodes,
+          includeAudienceHidden: hiddenOn,
+        });
+        if (!gate.ok) {
+          const code = gate.missingCodes[0] ?? null;
+          const label = gate.missingLabels[0] ?? "فیلد اجباری";
+          setNotice("");
+          // پیام کوتاه؛ هدایت با اسکرول/تپش است نه دیوار متن
+          setError(`«${label}» هنوز خالی است.`);
+          if (code) setPulseFieldCode(code);
+          return false;
+        }
+      }
+
       setBusy(true);
+      setError("");
       try {
-        const hiddenOn = overrideFlag ?? m.includeAudienceHidden;
         const payload = answersRef.current
           .filter((a) => hiddenOn || m.visibleCodes.has(a.itemCode))
           .map((a) => ({
@@ -318,6 +387,7 @@ export const ClinicalFormFillPanel = forwardRef<
           includeAudienceHidden: hiddenOn,
         });
         setIncludeAudienceHidden(hiddenOn);
+        setError("");
         setNotice(submit ? "فرم ارسال شد." : "پیش‌نویس ذخیره شد.");
         markDirty(false);
         await loadVisitAndQueue();
@@ -325,13 +395,21 @@ export const ClinicalFormFillPanel = forwardRef<
         if (submit) onSubmitted?.();
         return true;
       } catch (e) {
-        setNotice(e instanceof Error ? e.message : "ذخیره پاسخ ناموفق بود.");
+        setNotice("");
+        // پیام API (مثلاً فیلد الزامی) در نوار خطا — نه جعبهٔ سبز موفقیت
+        const msg =
+          e instanceof ApiError
+            ? e.message
+            : e instanceof Error
+              ? e.message
+              : "ذخیره پاسخ ناموفق بود.";
+        setError(msg);
         return false;
       } finally {
         setBusy(false);
       }
     },
-    [loadVisitAndQueue, markDirty, openForm, onSubmitted]
+    [loadVisitAndQueue, markDirty, openForm, onSubmitted, patient, viewMode]
   );
 
   useImperativeHandle(
@@ -418,14 +496,66 @@ export const ClinicalFormFillPanel = forwardRef<
   const patchAnswer = (code: string, patch: Partial<FormAnswer>) => {
     setAnswers((prev) => {
       const existing = prev.find((a) => a.itemCode === code);
+      // null / "" عمدی‌اند (لغو انتخاب) — با ?? دوباره مقدار قبلی برنمی‌گردد
       const next: FormAnswer = {
         itemCode: code,
-        valueCode: patch.valueCode ?? existing?.valueCode ?? null,
-        valueRaw: patch.valueRaw ?? existing?.valueRaw ?? "",
-        notes: patch.notes ?? existing?.notes ?? "",
-        skippedByRule: patch.skippedByRule ?? existing?.skippedByRule,
+        valueCode: Object.prototype.hasOwnProperty.call(patch, "valueCode")
+          ? (patch.valueCode ?? null)
+          : (existing?.valueCode ?? null),
+        valueRaw: Object.prototype.hasOwnProperty.call(patch, "valueRaw")
+          ? (patch.valueRaw ?? "")
+          : (existing?.valueRaw ?? ""),
+        notes: Object.prototype.hasOwnProperty.call(patch, "notes")
+          ? (patch.notes ?? "")
+          : (existing?.notes ?? ""),
+        skippedByRule: Object.prototype.hasOwnProperty.call(patch, "skippedByRule")
+          ? patch.skippedByRule
+          : existing?.skippedByRule,
       };
       return upsertAnswer(prev, next);
+    });
+    markDirty(true);
+  };
+
+  // تبلت اغلب touch+click پشت‌سرهم می‌فرستد؛ بدون گارد، لغو فوراً دوباره انتخاب می‌شود
+  const lastChipToggleAtRef = useRef(0);
+  const allowChipToggle = () => {
+    const now = Date.now();
+    if (now - lastChipToggleAtRef.current < 350) return false;
+    lastChipToggleAtRef.current = now;
+    return true;
+  };
+
+  /** لغو/انتخاب select داخل setState — null/"" عمدی حفظ می‌شود */
+  const toggleSelectAnswer = (code: string, opt: string) => {
+    if (!allowChipToggle()) return;
+    setAnswers((prev) => {
+      const existing = prev.find((a) => a.itemCode === code);
+      const cur = existing?.valueRaw ?? "";
+      const nextRaw = toggleClinicalSelectValue(cur, opt);
+      return upsertAnswer(prev, {
+        itemCode: code,
+        valueCode: null,
+        valueRaw: nextRaw,
+        notes: existing?.notes ?? "",
+        skippedByRule: existing?.skippedByRule,
+      });
+    });
+    markDirty(true);
+  };
+
+  const toggleYnAnswer = (code: string, next: "yes" | "no" | "unknown") => {
+    if (!allowChipToggle()) return;
+    setAnswers((prev) => {
+      const existing = prev.find((a) => a.itemCode === code);
+      const cleared = toggleClinicalYnCode(existing?.valueCode ?? null, next);
+      return upsertAnswer(prev, {
+        itemCode: code,
+        valueCode: cleared,
+        valueRaw: "",
+        notes: existing?.notes ?? "",
+        skippedByRule: existing?.skippedByRule,
+      });
     });
     markDirty(true);
   };
@@ -444,6 +574,79 @@ export const ClinicalFormFillPanel = forwardRef<
       .filter((i) => includeAudienceHidden || isItemVisible(i, ctx));
   }, [formDef, visibleCodes, includeAudienceHidden, ctx]);
 
+  const itemsForSection = useCallback(
+    (sectionId: string) =>
+      visibleItems
+        .filter((i) => i.sectionId === sectionId)
+        .sort((a, b) => a.sortOrder - b.sortOrder)
+        .filter((i) => !resolveClinicalAutoFill(i, patient, sessionCtx)?.locked),
+    [visibleItems, patient, sessionCtx]
+  );
+
+  const fillSections = useMemo(() => {
+    if (!formDef) return [];
+    const counts = new Map<string, { total: number; filled: number }>();
+    for (const sec of formDef.sections) {
+      const items = itemsForSection(sec.id);
+      counts.set(sec.id, {
+        total: items.length,
+        filled: items.filter((i) => isClinicalAnswerFilled(answers.find((a) => a.itemCode === i.code)))
+          .length,
+      });
+    }
+    return filterClinicalFillSections(formDef.sections, counts);
+  }, [formDef, itemsForSection, answers]);
+
+  // باز کردن فرم → حالت ذخیره‌شده / پیش‌فرض؛ ایندکس از صفر
+  useEffect(() => {
+    if (!activeFormId || !formDef) return;
+    const actor = readUsername() || "anon";
+    setViewMode(resolveClinicalFormViewMode(actor, formDef.sections.length));
+    setSectionIndex(0);
+    // عمداً فقط با تعویض فرم — نه با هر تغییر fillSections
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeFormId, formDef?.id]);
+
+  useEffect(() => {
+    setSectionIndex((idx) => clampClinicalSectionIndex(idx, fillSections.length));
+  }, [fillSections.length]);
+
+  // فیلد اجباری خالی: بخش درست + اسکرول + فوکوس + تپش
+  useEffect(() => {
+    if (!pulseFieldCode || !formDef) return;
+    const item = formDef.items.find((i) => i.code === pulseFieldCode);
+    if (item && viewMode === "wizard" && fillSections.length >= 2) {
+      const idx = fillSections.findIndex((s) => s.id === item.sectionId);
+      if (idx >= 0) setSectionIndex(idx);
+    }
+    const scrollT = window.setTimeout(() => {
+      const el =
+        document.getElementById(`clinical-field-${pulseFieldCode}`) ??
+        document.getElementById(`clinical-field-shell-${pulseFieldCode}`);
+      el?.scrollIntoView({ behavior: "smooth", block: "center" });
+      if (el instanceof HTMLElement && typeof el.focus === "function") {
+        try {
+          el.focus({ preventScroll: true });
+        } catch {
+          /* ignore */
+        }
+      }
+    }, 80);
+    const clearT = window.setTimeout(() => {
+      setPulseFieldCode((cur) => (cur === pulseFieldCode ? null : cur));
+    }, 2600);
+    return () => {
+      window.clearTimeout(scrollT);
+      window.clearTimeout(clearT);
+    };
+  }, [pulseFieldCode, formDef, fillSections, viewMode]);
+
+  const setViewModeAndPersist = (mode: ClinicalFormViewMode) => {
+    setViewMode(mode);
+    writeClinicalFormViewMode(readUsername() || "anon", mode);
+    if (mode === "wizard") setSectionIndex(0);
+  };
+
   // فقط وقتی واقعاً آیتمی برای این مخاطب مخفی است دکمه دیده شود
   const hasAudienceHiddenItems = useMemo(() => {
     if (!formDef) return false;
@@ -457,10 +660,23 @@ export const ClinicalFormFillPanel = forwardRef<
     for (const item of visibleItems) {
       const auto = resolveClinicalAutoFill(item, patient, sessionCtx);
       if (!auto?.locked) continue;
+      // شناسه پرونده GUID — در پاسخ می‌ماند؛ در UI نشان داده نمی‌شود
+      if (isClinicalSilentAutoMeta(item)) continue;
       const ans = answers.find((a) => a.itemCode === item.code);
       const raw = (ans?.valueRaw?.trim() || auto.valueRaw || "").trim();
-      const shown =
+      let shown =
         auto.sourceLabel === "امروز" && raw === sessionCtx.todayIso ? sessionCtx.todayFa : raw;
+      // تولد در نوار خودکار: شمسی + سن — نه ISO میلادی خام
+      if (
+        isBirthDateFieldMeta({
+          code: item.code,
+          labelFa: item.labelFa,
+          prefillFromPatient: item.prefillFromPatient,
+        }) &&
+        /^\d{4}-\d{2}-\d{2}$/.test(raw)
+      ) {
+        shown = formatBirthIsoWithAge(raw, patient.age);
+      }
       rows.push({
         code: item.code,
         label: item.labelFa,
@@ -473,18 +689,56 @@ export const ClinicalFormFillPanel = forwardRef<
 
   const formBody =
     formDef && activeFormId && !visitClosed ? (
-      <div className="space-y-3">
+      <div className="flex flex-col">
+        {/* محتوا؛ نوار ارسال بدون فاصلهٔ space-y به همین ستون می‌چسبد */}
+        <div className="space-y-3 pb-2">
         <header className="flex flex-wrap items-center justify-between gap-2 border-b border-[#e5ebe7] pb-2">
           <h2 className="min-w-0 text-base font-semibold text-[#2d4638] md:text-lg">{formDef.title}</h2>
-          {dirty ? (
-            <span className="rounded-md bg-amber-50 px-2 py-0.5 text-[10px] font-semibold text-amber-900">
-              ذخیره‌نشده
-            </span>
-          ) : (
-            <span className="rounded-md bg-[#eef6f1] px-2 py-0.5 text-[10px] font-semibold text-[#2d7352]">
-              هم‌تراز سرور
-            </span>
-          )}
+          <div className="flex flex-wrap items-center gap-2">
+            {fillSections.length >= 2 && (
+              <div
+                className="inline-flex rounded-lg border border-[#d5e0d9] bg-[#f7faf8] p-0.5"
+                role="group"
+                aria-label="حالت نمایش فرم"
+              >
+                <button
+                  type="button"
+                  aria-pressed={viewMode === "wizard"}
+                  className={`inline-flex min-h-8 items-center gap-1 rounded-md px-2 text-[10px] font-semibold ${
+                    viewMode === "wizard"
+                      ? "bg-white text-[#1e6548] shadow-sm"
+                      : "text-[#6e7c74]"
+                  }`}
+                  onClick={() => setViewModeAndPersist("wizard")}
+                >
+                  <ChevronRight className="h-3 w-3" aria-hidden />
+                  مرحله‌ای
+                </button>
+                <button
+                  type="button"
+                  aria-pressed={viewMode === "flat"}
+                  className={`inline-flex min-h-8 items-center gap-1 rounded-md px-2 text-[10px] font-semibold ${
+                    viewMode === "flat"
+                      ? "bg-white text-[#1e6548] shadow-sm"
+                      : "text-[#6e7c74]"
+                  }`}
+                  onClick={() => setViewModeAndPersist("flat")}
+                >
+                  <LayoutList className="h-3 w-3" aria-hidden />
+                  یکجا
+                </button>
+              </div>
+            )}
+            {dirty ? (
+              <ClinicalIconTip label="ذخیره‌نشده" tone="amber">
+                <CloudOff className="h-3.5 w-3.5" aria-hidden />
+              </ClinicalIconTip>
+            ) : (
+              <ClinicalIconTip label="هم‌تراز سرور" tone="teal">
+                <Cloud className="h-3.5 w-3.5" aria-hidden />
+              </ClinicalIconTip>
+            )}
+          </div>
         </header>
         {audienceReject && (
           <p className="rounded-lg bg-amber-50 px-3 py-1.5 text-[11px] text-amber-900">{audienceReject}</p>
@@ -507,30 +761,86 @@ export const ClinicalFormFillPanel = forwardRef<
           </div>
         )}
 
-        {formDef.sections
-          .sort((a, b) => a.sortOrder - b.sortOrder)
-          .map((sec) => {
-            const items = visibleItems
-              .filter((i) => i.sectionId === sec.id)
-              .sort((a, b) => a.sortOrder - b.sortOrder)
-              // فیلدهای قفل‌شده در نوار خودکار بالا هستند
-              .filter((i) => !resolveClinicalAutoFill(i, patient, sessionCtx)?.locked);
-            if (!items.length) return null;
-            const filledCount = items.filter((i) =>
-              isClinicalAnswerFilled(answers.find((a) => a.itemCode === i.code))
-            ).length;
-            return (
-              <section key={sec.id} className="space-y-1.5">
-                <div className="flex items-center justify-between gap-2">
-                  <h3 className="text-xs font-semibold text-[#3d5748]">{sec.title}</h3>
-                  <span className="text-[10px] tabular-nums text-[#6e7c74]">
-                    {toFaDigits(filledCount)}/{toFaDigits(items.length)}
-                  </span>
-                </div>
-                <ClinicalFormItemsEditor items={items} answers={answers} onPatch={patchAnswer} />
-              </section>
-            );
-          })}
+        {viewMode === "wizard" && fillSections.length >= 2 && (
+          <div className="space-y-2">
+            <div className="flex gap-2 overflow-x-auto pb-1">
+              {fillSections.map((sec, idx) => {
+                const active = idx === sectionIndex;
+                const done = sec.itemCount > 0 && sec.filledCount === sec.itemCount;
+                const showLabel = Math.abs(idx - sectionIndex) <= 1;
+                const shortTitle = sec.title.length > 22 ? `${sec.title.slice(0, 22)}…` : sec.title;
+                return (
+                  <button
+                    key={sec.id}
+                    type="button"
+                    title={sec.title}
+                    aria-label={`${toFaDigits(idx + 1)}. ${sec.title}`}
+                    aria-current={active ? "step" : undefined}
+                    onClick={() => setSectionIndex(idx)}
+                    className={`shrink-0 rounded-full border py-1.5 text-[10px] ${
+                      showLabel ? "px-3" : "min-w-8 px-2.5"
+                    } ${
+                      active
+                        ? "border-[#287957] bg-[#eef6f1] text-[#1e6548]"
+                        : done
+                          ? "border-emerald-200 bg-emerald-50 text-emerald-800"
+                          : "border-[#d5e0d9] bg-white text-[#6e7c74]"
+                    }`}
+                  >
+                    {showLabel ? (
+                      <>
+                        {toFaDigits(idx + 1)}. {shortTitle}
+                      </>
+                    ) : (
+                      toFaDigits(idx + 1)
+                    )}
+                  </button>
+                );
+              })}
+            </div>
+            <ClinicalWizardPager
+              sectionIndex={sectionIndex}
+              sectionCount={fillSections.length}
+              onPrev={() => setSectionIndex((i) => clampClinicalSectionIndex(i - 1, fillSections.length))}
+              onNext={() => setSectionIndex((i) => clampClinicalSectionIndex(i + 1, fillSections.length))}
+            />
+          </div>
+        )}
+
+        {(viewMode === "flat" || fillSections.length < 2
+          ? fillSections
+          : fillSections.slice(sectionIndex, sectionIndex + 1)
+        ).map((sec) => {
+          const items = itemsForSection(sec.id);
+          return (
+            <section key={sec.id} className="space-y-1.5">
+              <div className="flex items-center justify-between gap-2">
+                <h3 className="text-xs font-semibold text-[#3d5748]">{sec.title}</h3>
+                <span className="text-[10px] tabular-nums text-[#6e7c74]">
+                  {toFaDigits(sec.filledCount)}/{toFaDigits(sec.itemCount)}
+                </span>
+              </div>
+              <ClinicalFormItemsEditor
+                items={items}
+                answers={answers}
+                onPatch={patchAnswer}
+                onToggleSelect={toggleSelectAnswer}
+                onToggleYn={toggleYnAnswer}
+                pulseFieldCode={pulseFieldCode}
+              />
+            </section>
+          );
+        })}
+
+        {/* پایین فرم هم — بعد از پر کردن بخش، بدون برگشت به بالا */}
+        {viewMode === "wizard" && fillSections.length >= 2 && (
+          <ClinicalWizardPager
+            sectionIndex={sectionIndex}
+            sectionCount={fillSections.length}
+            onPrev={() => setSectionIndex((i) => clampClinicalSectionIndex(i - 1, fillSections.length))}
+            onNext={() => setSectionIndex((i) => clampClinicalSectionIndex(i + 1, fillSections.length))}
+          />
+        )}
 
         {/* قبل از ارسال — فقط اگر واقعاً بخشی برای این مخاطب مخفی باشد */}
         {(hasAudienceHiddenItems || includeAudienceHidden) && (
@@ -551,9 +861,10 @@ export const ClinicalFormFillPanel = forwardRef<
             </button>
           </div>
         )}
+        </div>
 
-        {/* ارسال فقط بعد از فرم (+ بخش مخفی در صورت وجود) */}
-        <div className="sticky bottom-0 z-10 -mx-1 border-t border-[#e5ebe7] bg-white/95 px-1 pt-2 pb-[max(0.5rem,env(safe-area-inset-bottom))] backdrop-blur-md">
+        {/* چسبیده به پایین همین کارت فرم — نه معلق با bottom-24 */}
+        <div className="sticky bottom-0 z-10 -mx-3 mt-2 border-t border-[#e5ebe7] bg-white px-3 pt-2 pb-1 md:-mx-4 md:px-4">
           <div className="flex flex-wrap gap-2">
             <button
               type="button"
@@ -588,7 +899,8 @@ export const ClinicalFormFillPanel = forwardRef<
       </div>
     ) : (
       <div className="flex min-h-[220px] flex-col items-center justify-center rounded-2xl border border-dashed border-[#d5e0d9] bg-[#f7faf8] px-6 py-10 text-center">
-        <p className="text-sm font-semibold text-[#3d5748]">یک فرم از فهرست کنار انتخاب کنید</p>
+        {/* روی تبلت فهرست بالاست؛ روی دسکتاپ کنار — «کنار» گمراه‌کننده است */}
+        <p className="text-sm font-semibold text-[#3d5748]">یک فرم از فهرست انتخاب کنید</p>
         <p className="mt-2 max-w-sm text-xs leading-relaxed text-[#6e7c74]">
           فقط همان فرم در این فضا باز می‌شود تا حواس‌پرتی کمتر باشد. با «پرونده را ببین» خلاصه و گزارش
           برمی‌گردد.
@@ -631,12 +943,18 @@ export const ClinicalFormFillPanel = forwardRef<
       )}
 
       {error && (
-        <div className="rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-800">
+        <div
+          role="alert"
+          className="rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm font-semibold text-rose-900"
+        >
           {error}
         </div>
       )}
-      {notice && (
-        <div className="rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm font-semibold text-emerald-900">
+      {notice && !error && (
+        <div
+          role="status"
+          className="rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm font-semibold text-emerald-900"
+        >
           {notice}
         </div>
       )}
@@ -694,9 +1012,9 @@ function ClinicalVisitBanner({
     <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-teal-100 bg-teal-50/50 p-4">
       <div>
         <p className="text-sm font-extrabold text-slate-900">{patient.fullName}</p>
+        {/* GUID ویزیت برای پزشک نویز است — فقط وضعیت */}
         <p className="text-[11px] text-slate-600">
-          جلسه ویزیت: {visitId ? visitId.slice(0, 8) : "—"}
-          {visitClosed ? " · بسته" : " · باز"}
+          {visitClosed ? "ویزیت بسته است" : visitId ? "ویزیت باز است" : "ویزیت هنوز شروع نشده"}
         </p>
       </div>
       <div className="flex flex-wrap gap-2">
@@ -754,13 +1072,22 @@ function ClinicalQueuePanel({
         {queue.map((row) => {
           const meta = statusById.get(row.formId);
           const active = activeFormId === row.formId;
-          const st = statusFa(meta?.myResponseStatus);
+          const rawStatus = (meta?.myResponseStatus ?? "").toLowerCase();
+          const statusLabel = statusFa(meta?.myResponseStatus);
           return (
             <li key={row.formId} className="w-[min(200px,100%)] shrink-0 lg:w-full lg:min-w-0">
-              <button
-                type="button"
+              {/* کارت کلیک‌پذیر؛ آیکن‌راهنما stopPropagation تا tip جدا بماند */}
+              <div
+                role="button"
+                tabIndex={0}
                 onClick={() => onOpen(row.formId)}
-                className={`flex min-h-14 w-full max-w-full flex-col items-stretch gap-1 rounded-xl border px-3 py-2.5 text-right transition ${
+                onKeyDown={(e) => {
+                  if (e.key === "Enter" || e.key === " ") {
+                    e.preventDefault();
+                    onOpen(row.formId);
+                  }
+                }}
+                className={`flex min-h-14 w-full max-w-full cursor-pointer flex-col items-stretch gap-1.5 rounded-xl border px-3 py-2.5 text-right transition ${
                   active
                     ? "border-[#287957] bg-white shadow-sm ring-1 ring-inset ring-[#287957]/35"
                     : "border-transparent bg-white/70 hover:border-[#bfd9c8] hover:bg-white"
@@ -769,24 +1096,38 @@ function ClinicalQueuePanel({
                 <span className="break-words text-sm font-semibold leading-snug text-[#2d4638]">
                   {row.title}
                 </span>
-                <span className="flex flex-wrap items-center gap-1.5 text-[10px] text-[#6e7c74]">
-                  {row.specialtyMatch && (
-                    <span className="rounded-md bg-[#eef6f1] px-1.5 py-0.5 font-semibold text-[#2d7352]">
-                      تخصص شما
+                <span className="flex flex-wrap items-center gap-1">
+                  {/* عدد اولویت همیشه دیده شود؛ هاور/کلیک = «اولویت N» */}
+                  <ClinicalIconTip
+                    label={`اولویت ${toFaDigits(row.priorityRank)}`}
+                    tone="slate"
+                  >
+                    <span className="text-[11px] font-bold tabular-nums leading-none">
+                      {toFaDigits(row.priorityRank)}
                     </span>
+                  </ClinicalIconTip>
+                  {row.specialtyMatch && (
+                    <ClinicalIconTip label="تخصص شما" tone="violet">
+                      <Stethoscope className="h-3.5 w-3.5" aria-hidden />
+                    </ClinicalIconTip>
                   )}
                   {!row.audienceMatch && (
-                    <span className="rounded-md bg-amber-50 px-1.5 py-0.5 font-semibold text-amber-800">
-                      خارج مخاطب
-                    </span>
+                    <ClinicalIconTip label="خارج مخاطب" tone="amber">
+                      <UserX className="h-3.5 w-3.5" aria-hidden />
+                    </ClinicalIconTip>
                   )}
-                  {st ? (
-                    <span className="font-medium">{st}</span>
-                  ) : (
-                    <span>اولویت {toFaDigits(row.priorityRank)}</span>
+                  {rawStatus === "draft" && (
+                    <ClinicalIconTip label={statusLabel || "پیش‌نویس"} tone="slate">
+                      <FilePenLine className="h-3.5 w-3.5" aria-hidden />
+                    </ClinicalIconTip>
+                  )}
+                  {rawStatus === "submitted" && (
+                    <ClinicalIconTip label={statusLabel || "ارسال‌شده"} tone="sky">
+                      <Send className="h-3.5 w-3.5" aria-hidden />
+                    </ClinicalIconTip>
                   )}
                 </span>
-              </button>
+              </div>
             </li>
           );
         })}
@@ -805,44 +1146,204 @@ const clinicalFieldClass =
 const clinicalTextareaClass =
   "app-input mt-1.5 min-h-[4rem] w-full resize-y border border-[#c5d4cb] bg-white text-sm placeholder:text-[#9aab9f]";
 
+function ClinicalWizardPager({
+  sectionIndex,
+  sectionCount,
+  onPrev,
+  onNext,
+}: {
+  sectionIndex: number;
+  sectionCount: number;
+  onPrev: () => void;
+  onNext: () => void;
+}) {
+  return (
+    <div className="flex items-center justify-between gap-2">
+      <button
+        type="button"
+        disabled={sectionIndex <= 0}
+        className="secondary-button inline-flex min-h-9 items-center gap-1 text-xs disabled:opacity-40"
+        onClick={onPrev}
+      >
+        <ChevronRight className="h-3.5 w-3.5" aria-hidden />
+        قبلی
+      </button>
+      <span className="text-[10px] tabular-nums text-[#6e7c74]">
+        {toFaDigits(sectionIndex + 1)} از {toFaDigits(sectionCount)}
+      </span>
+      <button
+        type="button"
+        disabled={sectionIndex >= sectionCount - 1}
+        className="secondary-button inline-flex min-h-9 items-center gap-1 text-xs disabled:opacity-40"
+        onClick={onNext}
+      >
+        بعدی
+        <ChevronLeft className="h-3.5 w-3.5" aria-hidden />
+      </button>
+    </div>
+  );
+}
+
+/** پیشنهاد حافظه — لیست زیر خود فیلد (نه datalist مرورگر که در RTL باز نمی‌شود) */
+function ClinicalMemoryField({
+  id,
+  value,
+  suggestions,
+  placeholder,
+  className,
+  onChange,
+  onBlurRemember,
+}: {
+  id: string;
+  value: string;
+  suggestions: string[];
+  placeholder: string;
+  className: string;
+  onChange: (next: string) => void;
+  onBlurRemember: (raw: string) => void;
+}) {
+  const rootRef = useRef<HTMLDivElement>(null);
+  const [open, setOpen] = useState(false);
+  const filtered = useMemo(() => {
+    const q = value.trim();
+    if (!q) return suggestions;
+    return suggestions.filter((s) => s.includes(q) || q.includes(s));
+  }, [suggestions, value]);
+
+  useEffect(() => {
+    if (!open) return;
+    const onDoc = (e: MouseEvent | TouchEvent) => {
+      if (!rootRef.current?.contains(e.target as Node)) setOpen(false);
+    };
+    document.addEventListener("mousedown", onDoc);
+    document.addEventListener("touchstart", onDoc);
+    return () => {
+      document.removeEventListener("mousedown", onDoc);
+      document.removeEventListener("touchstart", onDoc);
+    };
+  }, [open]);
+
+  const showList = open && filtered.length > 0;
+
+  return (
+    <div ref={rootRef} className={`relative ${showList ? "z-30" : "z-0"}`}>
+      <AppInput
+        id={id}
+        type="text"
+        value={value}
+        placeholder={placeholder}
+        className={className}
+        autoComplete="off"
+        aria-autocomplete="list"
+        aria-expanded={showList}
+        onFocus={() => setOpen(true)}
+        onChange={(e) => {
+          onChange(e.target.value);
+          setOpen(true);
+        }}
+        onBlur={(e) => {
+          // کمی تأخیر تا کلیک روی گزینه ثبت شود
+          const raw = e.target.value;
+          window.setTimeout(() => {
+            if (!rootRef.current?.contains(document.activeElement)) {
+              setOpen(false);
+              onBlurRemember(raw);
+            }
+          }, 120);
+        }}
+      />
+      {showList ? (
+        <ul
+          role="listbox"
+          className="absolute inset-x-0 top-full z-40 mt-1 max-h-48 overflow-auto rounded-xl border border-[#c5d4cb] bg-white py-1 shadow-lg shadow-[#1a2e22]/12"
+        >
+          {filtered.map((s) => (
+            <li key={s} role="option">
+              <button
+                type="button"
+                className="flex min-h-10 w-full items-center px-3 py-2 text-right text-sm text-[#2d4638] hover:bg-[#eef6f1]"
+                onMouseDown={(e) => e.preventDefault()}
+                onClick={() => {
+                  onChange(s);
+                  setOpen(false);
+                  onBlurRemember(s);
+                }}
+              >
+                <span className="min-w-0 flex-1 truncate">{s}</span>
+              </button>
+            </li>
+          ))}
+        </ul>
+      ) : null}
+    </div>
+  );
+}
+
 function ClinicalFormItemsEditor({
   items,
   answers,
   onPatch,
+  onToggleSelect,
+  onToggleYn,
+  pulseFieldCode = null,
 }: {
   items: FormDefinition["items"];
   answers: FormAnswer[];
   onPatch: (code: string, patch: Partial<FormAnswer>) => void;
+  onToggleSelect: (code: string, opt: string) => void;
+  onToggleYn: (code: string, next: "yes" | "no" | "unknown") => void;
+  pulseFieldCode?: string | null;
 }) {
+  const actorKey = readUsername() || "anon";
+  // bump بعد از remember تا چیپ‌های پیشنهاد دوباره از localStorage خوانده شوند
+  const [, setMemoryTick] = useState(0);
+
+  const rememberBlur = useCallback(
+    (item: FormDefinition["items"][number], raw: string) => {
+      const fieldKey = clinicalFieldMemoryConceptKey(item);
+      rememberClinicalFieldValue(actorKey, fieldKey, raw);
+      setMemoryTick((t) => t + 1);
+    },
+    [actorKey]
+  );
+
   return (
     <div className="space-y-1.5">
       {items.map((item) => {
         const ans = answers.find((a) => a.itemCode === item.code);
         const value = ans?.valueCode ?? null;
         const fieldId = `clinical-field-${item.code}`;
+        const shellId = `clinical-field-shell-${item.code}`;
         const filled = isClinicalAnswerFilled(ans);
-        const shell = clinicalItemShellClass(filled);
+        const pulse = pulseFieldCode === item.code;
+        const shell = clinicalItemShellClass(filled, {
+          pulse,
+          required: Boolean(item.required),
+        });
+        const memoryKey = clinicalFieldMemoryConceptKey(item);
+        const suggestions =
+          item.inputType === "text" || item.inputType === "textarea"
+            ? listClinicalFieldSuggestions(actorKey, memoryKey, ans?.valueRaw)
+            : [];
 
         if (item.inputType === "yn_unk") {
           return (
-            <div key={item.id} className={shell}>
+            <div key={item.id} id={shellId} className={shell}>
               <div className="flex items-center justify-between gap-2">
                 <p className="text-xs font-semibold text-[#2d4638]">
                   {item.labelFa}
                   {item.required ? <span className="mr-1 text-rose-600">*</span> : null}
                 </p>
-                {filled ? (
-                  <span className="text-[10px] font-semibold text-[#2d7352]">پر شده</span>
-                ) : (
-                  <span className="text-[10px] font-semibold text-amber-800">خالی</span>
-                )}
+                <ClinicalFillStatusTip filled={filled} />
               </div>
               <div className="mt-1.5 grid grid-cols-3 gap-1.5" role="group" aria-label={item.labelFa}>
                 {(["yes", "no", "unknown"] as const).map((v) => (
                   <button
                     key={v}
                     type="button"
-                    onClick={() => onPatch(item.code, { valueCode: v, valueRaw: "" })}
+                    aria-pressed={value === v}
+                    // کلیک دوباره همان گزینه = بدون پاسخ (اشتباه لمسی)
+                    onClick={() => onToggleYn(item.code, v)}
                     className={`min-h-9 rounded-lg border text-xs font-semibold ${
                       value === v
                         ? "border-[#287957] bg-[#eef6f1] text-[#1e6548]"
@@ -876,31 +1377,40 @@ function ClinicalFormItemsEditor({
           // فهرست بلند (مثل یافته اصلی): کمبوی جستجو؛ کوتاه: دکمه‌های لمسی
           if (item.selectOptions.length > 4) {
             return (
-              <ClinicalOptionSearchSelect
+              <div
                 key={item.id}
-                id={fieldId}
-                label={item.labelFa}
-                options={item.selectOptions}
-                value={ans?.valueRaw ?? ""}
-                required={item.required}
-                filled={filled}
-                placeholder="جستجو و انتخاب…"
-                onChange={(next) => onPatch(item.code, { valueRaw: next, valueCode: null })}
-              />
+                id={shellId}
+                className={
+                  pulse || (item.required && !filled)
+                    ? clinicalItemShellClass(filled, {
+                        pulse,
+                        required: Boolean(item.required),
+                      })
+                    : undefined
+                }
+              >
+                <ClinicalOptionSearchSelect
+                  id={fieldId}
+                  label={item.labelFa}
+                  options={item.selectOptions}
+                  value={ans?.valueRaw ?? ""}
+                  required={item.required}
+                  filled={filled}
+                  placeholder="جستجو و انتخاب…"
+                  onChange={(next) => onPatch(item.code, { valueRaw: next, valueCode: null })}
+                  allowClear
+                />
+              </div>
             );
           }
           return (
-            <div key={item.id} className={shell}>
+            <div key={item.id} id={shellId} className={shell}>
               <div className="flex items-center justify-between gap-2">
                 <label htmlFor={fieldId} className="text-xs font-semibold text-[#2d4638]">
                   {item.labelFa}
                   {item.required ? <span className="mr-1 text-rose-600">*</span> : null}
                 </label>
-                {filled ? (
-                  <span className="text-[10px] font-semibold text-[#2d7352]">پر شده</span>
-                ) : (
-                  <span className="text-[10px] font-semibold text-amber-800">خالی</span>
-                )}
+                <ClinicalFillStatusTip filled={filled} />
               </div>
               <div className="mt-1.5 flex flex-wrap gap-1.5">
                 {item.selectOptions.map((opt) => {
@@ -909,7 +1419,9 @@ function ClinicalFormItemsEditor({
                     <button
                       key={opt}
                       type="button"
-                      onClick={() => onPatch(item.code, { valueRaw: opt, valueCode: null })}
+                      aria-pressed={selected}
+                      // انتخاب دوباره = لغو؛ آیتم می‌تواند بدون پاسخ بماند
+                      onClick={() => onToggleSelect(item.code, opt)}
                       className={`min-h-9 rounded-lg border px-2.5 text-xs font-semibold ${
                         selected
                           ? "border-[#287957] bg-[#eef6f1] text-[#1e6548]"
@@ -927,26 +1439,41 @@ function ClinicalFormItemsEditor({
 
         if (item.inputType === "textarea") {
           return (
-            <div key={item.id} className={shell}>
+            <div key={item.id} id={shellId} className={shell}>
               <div className="flex items-center justify-between gap-2">
                 <label htmlFor={fieldId} className="text-xs font-semibold text-[#2d4638]">
                   {item.labelFa}
                   {item.required ? <span className="mr-1 text-rose-600">*</span> : null}
                 </label>
-                {filled ? (
-                  <span className="text-[10px] font-semibold text-[#2d7352]">پر شده</span>
-                ) : (
-                  <span className="text-[10px] font-semibold text-amber-800">خالی</span>
-                )}
+                <ClinicalFillStatusTip filled={filled} />
               </div>
               <AppTextarea
                 id={fieldId}
                 rows={2}
                 value={ans?.valueRaw ?? ""}
                 onChange={(e) => onPatch(item.code, { valueRaw: e.target.value, valueCode: null })}
-                placeholder="در صورت نیاز…"
+                onBlur={(e) => rememberBlur(item, e.target.value)}
+                // ستارهٔ اجباری نباید با placeholder «در صورت نیاز» متناقض باشد
+                placeholder={item.required ? "شرح را بنویسید…" : "در صورت نیاز…"}
                 className={clinicalTextareaClass}
               />
+              {suggestions.length > 0 ? (
+                <div className="mt-1.5 flex flex-wrap gap-1" role="group" aria-label="مقادیر قبلی">
+                  {suggestions.map((s) => (
+                    <button
+                      key={s}
+                      type="button"
+                      onClick={() => {
+                        onPatch(item.code, { valueRaw: s, valueCode: null });
+                        rememberBlur(item, s);
+                      }}
+                      className="max-w-full truncate rounded-lg border border-[#c5d4cb] bg-white px-2 py-1 text-[11px] font-medium text-[#4a5c52] hover:border-[#287957]/50 hover:bg-[#eef6f1]"
+                    >
+                      {s}
+                    </button>
+                  ))}
+                </div>
+              ) : null}
             </div>
           );
         }
@@ -954,17 +1481,13 @@ function ClinicalFormItemsEditor({
         const htmlType = item.inputType === "number" ? "number" : "text";
         const tips = item.inputType === "number" ? clinicalNumberQuickTips(item) : [];
         return (
-          <div key={item.id} className={shell}>
+          <div key={item.id} id={shellId} className={shell}>
             <div className="flex items-center justify-between gap-2">
               <label htmlFor={fieldId} className="text-xs font-semibold text-[#2d4638]">
                 {item.labelFa}
                 {item.required ? <span className="mr-1 text-rose-600">*</span> : null}
               </label>
-              {filled ? (
-                <span className="text-[10px] font-semibold text-[#2d7352]">پر شده</span>
-              ) : (
-                <span className="text-[10px] font-semibold text-amber-800">خالی</span>
-              )}
+              <ClinicalFillStatusTip filled={filled} />
             </div>
             {tips.length > 0 && (
               <div className="mt-1.5 flex flex-wrap gap-1" role="group" aria-label="مقادیر تیپیک">
@@ -974,7 +1497,8 @@ function ClinicalFormItemsEditor({
                     <button
                       key={tip}
                       type="button"
-                      onClick={() => onPatch(item.code, { valueRaw: tip, valueCode: null })}
+                      aria-pressed={selected}
+                      onClick={() => onToggleSelect(item.code, tip)}
                       className={`min-h-8 min-w-10 rounded-lg border px-2 text-xs font-bold tabular-nums ${
                         selected
                           ? "border-[#287957] bg-[#eef6f1] text-[#1e6548]"
@@ -987,14 +1511,27 @@ function ClinicalFormItemsEditor({
                 })}
               </div>
             )}
-            <AppInput
-              id={fieldId}
-              type={htmlType}
-              value={ans?.valueRaw ?? ""}
-              onChange={(e) => onPatch(item.code, { valueRaw: e.target.value, valueCode: null })}
-              placeholder={item.inputType === "number" ? (tips.length ? "یا عدد…" : "عدد…") : "مقدار…"}
-              className={clinicalFieldClass}
-            />
+            {item.inputType === "text" ? (
+              <ClinicalMemoryField
+                id={fieldId}
+                value={ans?.valueRaw ?? ""}
+                suggestions={suggestions}
+                placeholder="مقدار…"
+                className={clinicalFieldClass}
+                onChange={(next) => onPatch(item.code, { valueRaw: next, valueCode: null })}
+                onBlurRemember={(raw) => rememberBlur(item, raw)}
+              />
+            ) : (
+              <AppInput
+                id={fieldId}
+                type={htmlType}
+                value={ans?.valueRaw ?? ""}
+                onChange={(e) => onPatch(item.code, { valueRaw: e.target.value, valueCode: null })}
+                placeholder={tips.length ? "یا عدد…" : "عدد…"}
+                className={clinicalFieldClass}
+                autoComplete="off"
+              />
+            )}
           </div>
         );
       })}

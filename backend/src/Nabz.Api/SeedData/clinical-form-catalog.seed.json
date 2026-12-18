@@ -1,5 +1,5 @@
 {
-  "schemaVersion": 2,
+  "schemaVersion": 3,
   "kind": "Clinical",
   "forms": [
     {
@@ -313,7 +313,7 @@
           "required": false,
           "sortOrder": 3,
           "visibilityRules": [],
-          "helpText": "",
+          "helpText": "کد پرسنلی سازمانی — پزشک وارد می‌کند؛ با شناسه پرونده یکی نیست",
           "notesPolicy": "optional",
           "prefillFromPatient": null,
           "readOnlyIfPrefill": false,
@@ -324,11 +324,11 @@
             ],
             "loinc": [],
             "icd10": [],
-            "umls": [
-              "C1301944"
-            ],
+            "umls": [],
             "conceptKind": "demographics",
-            "aiTags": [],
+            "aiTags": [
+              "personnelCode"
+            ],
             "redFlagOnYes": false
           }
         },

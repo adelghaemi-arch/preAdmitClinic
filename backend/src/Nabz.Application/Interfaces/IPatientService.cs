@@ -20,7 +20,9 @@ public record PatientDto(
     bool JourneyIntroSeen = false,
     string? FatherName = null,
     /// <summary>از عضو قرارداد لینک‌شده؛ بنر پیش‌پذیرش.</summary>
-    DateOnly? ScheduledVisitDate = null);
+    DateOnly? ScheduledVisitDate = null,
+    /// <summary>کد QR پذیرش برای اتصال همراه (UC-OWN-17 / CMP-02).</summary>
+    string? QrToken = null);
 
 /// <summary>پلاک در مسیر CompanionHome اختیاری است؛ در فرم دموگرافیک از JSON اجباری می‌شود.</summary>
 public record UpdatePatientHomeAddressRequest(
@@ -64,7 +66,23 @@ public record OwnerIntakeSnapshotDto(
     /// <summary>درصد پیشرفت پیش‌نویس پرسشنامه (۰–۱۰۰)؛ برای نقشه راه قبل از intake کامل.</summary>
     int FormProgressPct = 0);
 
-/// <summary>خلاصهٔ پاسخ بالینی روی chart — بدون answers کامل.</summary>
+/// <summary>پاسخ پر تخصصی برای نگاه سریع — بدون دموگرافیک/متا؛ IsSpecial مثل اولویت بالینی پیش‌پذیرش.</summary>
+public record ClinicalChartFilledAnswerDto(
+    string ItemCode,
+    string LabelFa,
+    string? ValueCode,
+    string? ValueRaw,
+    string? Notes,
+    bool IsRedFlag,
+    bool HasNotes,
+    bool IsSpecial);
+
+public record ClinicalChartSectionDto(
+    string SectionCode,
+    string SectionTitle,
+    IReadOnlyList<ClinicalChartFilledAnswerDto> Answers);
+
+/// <summary>خلاصهٔ پاسخ بالینی روی chart — شمارش + بخش‌های پر برای مرور.</summary>
 public record ClinicalChartSummaryDto(
     Guid ResponseId,
     Guid FormId,
@@ -73,7 +91,9 @@ public record ClinicalChartSummaryDto(
     Guid AuthorUserId,
     string Status,
     DateTime? SubmittedAt,
-    int FilledCount);
+    int FilledCount,
+    int ItemCount,
+    IReadOnlyList<ClinicalChartSectionDto> FilledSections);
 
 public record PatientChartDto(
     PatientDto Patient,
@@ -146,6 +166,19 @@ public interface IPatientService
     /// <summary>تأیید خوداظهاری حضور در ایستگاه مسیر — بدون الزام ترتیب؛ idempotent.</summary>
     Task<PathwayItineraryStationDto> ConfirmPathwayStationAsync(Guid ownerUserId, Guid stationDefId, CancellationToken ct = default);
     Task<PatientChartDto?> GetChartAsync(Guid patientId, CancellationToken ct = default);
+    /// <summary>بازسازی بی‌صدأ shell فلت (Hangfire / catch-up).</summary>
+    Task RebuildChartReadModelAsync(Guid patientId, CancellationToken ct = default);
+    /// <summary>enqueue برای بیماران با miss/stale؛ برمی‌گرداند تعداد enqueue‌شده.</summary>
+    Task<int> EnqueueStaleChartReadModelsAsync(int take = 50, CancellationToken ct = default);
+    /// <summary>خلاصه فرم‌های visit باز — از جدول فلت؛ miss → sync rebuild.</summary>
+    Task<IReadOnlyList<ClinicalChartSummaryDto>> GetClinicalChartSummariesAsync(
+        Guid patientId, CancellationToken ct = default);
+    /// <summary>بازسازی بی‌صدأ خلاصهٔ یک FormResponse بالینی.</summary>
+    Task RebuildClinicalChartSummaryAsync(Guid responseId, CancellationToken ct = default);
+    /// <summary>enqueue برای responseهای miss/stale؛ برمی‌گرداند تعداد enqueue‌شده.</summary>
+    Task<int> EnqueueStaleClinicalChartSummariesAsync(int take = 50, CancellationToken ct = default);
+    /// <summary>enqueue rebuild همهٔ responseهای یک FormId (بعد از Publish/ساختار).</summary>
+    Task<int> EnqueueClinicalSummariesForFormAsync(Guid formId, CancellationToken ct = default);
     Task<PatientIntakeStatusDto?> GetIntakeStatusAsync(Guid patientId, CancellationToken ct = default);
     Task<PatientDto> UpdatePhoneAsync(Guid patientId, string phone, CancellationToken ct = default);
     Task<PatientDto> UpdateHomeAddressAsync(Guid patientId, Guid actingUserId, UpdatePatientHomeAddressRequest body, CancellationToken ct = default);

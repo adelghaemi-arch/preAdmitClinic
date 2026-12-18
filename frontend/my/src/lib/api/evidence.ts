@@ -297,17 +297,24 @@ export async function listPatientDocuments(patientId: string) {
   );
 }
 
-/** نگاشت گروه‌های API → مدل فرانت؛ dataUrl از storage برای پیش‌نمایش پر می‌شود */
+/**
+ * نگاشت گروه‌های API → مدل فرانت.
+ * پیش‌فرض بدون دانلود باینری — تامنیل با useStorageObjectUrl از storageKey لود می‌شود.
+ * prefetchPreviews فقط وقتی واقعاً نیاز به dataUrl فوری باشد.
+ */
 export async function fetchMappedIntakeDocuments(
-  patientId: string
+  patientId: string,
+  opts?: { prefetchPreviews?: boolean }
 ): Promise<PatientIntakeDocumentGroup[]> {
   const rows = await listPatientDocuments(patientId);
+  const prefetch = opts?.prefetchPreviews === true;
   const groups: PatientIntakeDocumentGroup[] = [];
   for (const g of rows) {
     if (!isIntakeDocumentType(g.documentType)) continue;
     const files = [];
     for (const f of g.files ?? []) {
-      const preview = f.storageKey ? await fetchStorageAsObjectUrl(f.storageKey) : "";
+      const preview =
+        prefetch && f.storageKey ? await fetchStorageAsObjectUrl(f.storageKey) : "";
       files.push({
         id: f.id,
         fileName: f.fileName,

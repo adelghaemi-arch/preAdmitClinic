@@ -23,6 +23,7 @@ public sealed class EvidenceService(
     IPatientProfileRevisionRepository profileRevisions,
     IPlatformRepository platform,
     IFileStorage files,
+    IChartReadModelQueue chartReadModelQueue,
     IUnitOfWork uow) : IEvidenceService
 {
     public async Task<string> ResolveNationalIdPrefixForUploadAsync(
@@ -66,6 +67,7 @@ public sealed class EvidenceService(
         };
         await evidence.AddDocumentGroupAsync(group, ct);
         await uow.SaveChangesAsync(ct);
+        chartReadModelQueue.EnqueueRebuild(patientId);
         return new DocumentGroupDto(group.Id, patientId, documentType, typeLabelFa, 0);
     }
 
@@ -99,6 +101,7 @@ public sealed class EvidenceService(
         }
         group.UpdatedAt = DateTime.UtcNow;
         await uow.SaveChangesAsync(ct);
+        chartReadModelQueue.EnqueueRebuild(group.PatientId);
     }
 
     public async Task RemoveDocumentGroupAsync(Guid groupId, Guid actingUserId, CancellationToken ct = default)
@@ -111,8 +114,10 @@ public sealed class EvidenceService(
         // Owner: حذف فیزیکی blob تا orphan نماند
         foreach (var f in group.Files.ToList())
             await files.DeleteAsync(f.StorageKey, ct);
+        var pid = group.PatientId;
         evidence.RemoveDocumentGroup(group);
         await uow.SaveChangesAsync(ct);
+        chartReadModelQueue.EnqueueRebuild(pid);
     }
 
     public async Task RemoveDocumentFileAsync(Guid fileId, Guid actingUserId, CancellationToken ct = default)
@@ -122,9 +127,11 @@ public sealed class EvidenceService(
         var patient = await RequireOwner(file.Group.PatientId, actingUserId, ct);
         if (patient.IntakeCompleted)
             throw new InvalidOperationException("پس از تکمیل پیش‌پذیرش امکان حذف فایل نیست.");
+        var pid = file.Group.PatientId;
         await files.DeleteAsync(file.StorageKey, ct);
         evidence.RemoveDocumentFile(file);
         await uow.SaveChangesAsync(ct);
+        chartReadModelQueue.EnqueueRebuild(pid);
     }
 
     public async Task UpdatePatientPhotoAsync(Guid patientId, Guid actingUserId, string storageKey, CancellationToken ct = default)
@@ -149,6 +156,7 @@ public sealed class EvidenceService(
         if (revs.Count > 0)
             await profileRevisions.AddRangeAsync(revs, ct);
         await uow.SaveChangesAsync(ct);
+        chartReadModelQueue.EnqueueRebuild(patientId);
     }
 
     public async Task<FraudStartResultDto> StartFraudSessionAsync(Guid patientId, Guid actingUserId, CancellationToken ct = default)

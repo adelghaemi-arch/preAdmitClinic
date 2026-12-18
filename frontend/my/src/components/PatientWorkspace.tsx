@@ -1,6 +1,6 @@
 ﻿/*
  File: frontend/my/src/components/PatientWorkspace.tsx
- Description: پرونده سلامتجو؛ ویرایش پروفایل ادمین + سوابق از→به + موبایل
+ Description: پرونده سلامتجو؛ ویرایش پروفایل فقط نقش‌های مجاز (نه پزشک)
  Parent Dependencies: AppInput, IranDigitField, api/patients, workspace
  */
 import { useEffect, useState } from "react";
@@ -40,9 +40,19 @@ interface Props {
   onNavigate: (page: AppPage, patientId?: number) => void;
   onAction: (payload: Record<string, unknown>) => Promise<unknown>;
   busy: boolean;
+  /** ویرایش هویت/موبایل — Admin/Platform؛ پزشک فقط مشاهده */
+  canEditProfile?: boolean;
 }
 
-export function PatientWorkspace({ snapshot, selectedPatientId, onSelectPatient, onNavigate, onAction, busy }: Props) {
+export function PatientWorkspace({
+  snapshot,
+  selectedPatientId,
+  onSelectPatient,
+  onNavigate,
+  onAction,
+  busy,
+  canEditProfile = false,
+}: Props) {
   const patient = snapshot.patients.find((p) => p.id === selectedPatientId) ?? snapshot.patients[0];
   const [qrOpen, setQrOpen] = useState(false);
   const [editOpen, setEditOpen] = useState(false);
@@ -113,6 +123,8 @@ export function PatientWorkspace({ snapshot, selectedPatientId, onSelectPatient,
   };
 
   const openHistory = async () => {
+    // سوابق تغییرات پروفایل فقط نقش‌های مجاز هویت — پزشک نه
+    if (!canEditProfile) return;
     setHistoryOpen(true);
     if (!patient.serverId) return;
     try {
@@ -192,19 +204,23 @@ export function PatientWorkspace({ snapshot, selectedPatientId, onSelectPatient,
             </div>
           </div>
           <div className="flex flex-wrap gap-2">
-            <button onClick={() => setEditOpen(true)} className="secondary-button">
-              <Pencil className="h-3.5 w-3.5" />
-              ویرایش اطلاعات
-            </button>
-            <button onClick={() => void openHistory()} className="secondary-button">
-              <History className="h-3.5 w-3.5" />
-              سوابق تغییرات
-            </button>
-            <button onClick={() => setQrOpen(true)} className="secondary-button">
+            {canEditProfile && (
+              <>
+                <button type="button" onClick={() => setEditOpen(true)} className="secondary-button">
+                  <Pencil className="h-3.5 w-3.5" />
+                  ویرایش اطلاعات
+                </button>
+                <button type="button" onClick={() => void openHistory()} className="secondary-button">
+                  <History className="h-3.5 w-3.5" />
+                  سوابق تغییرات
+                </button>
+              </>
+            )}
+            <button type="button" onClick={() => setQrOpen(true)} className="secondary-button">
               <QrCode className="h-3.5 w-3.5" />
               QR همراه سلامتجو
             </button>
-            <button onClick={() => onNavigate("clinical", patient.id)} className="primary-button">
+            <button type="button" onClick={() => onNavigate("clinical", patient.id)} className="primary-button">
               <Stethoscope className="h-3.5 w-3.5" />
               ثبت ویزیت
             </button>
@@ -274,7 +290,7 @@ export function PatientWorkspace({ snapshot, selectedPatientId, onSelectPatient,
       {/* Owner/legacy چاپ ثابت؛ پزشک از SpecialistReportRunner چاپ قالبی می‌گیرد */}
       {reportOpen && <PrintableEmrReport patient={patient} onClose={() => setReportOpen(false)} />}
 
-      {historyOpen && (
+      {historyOpen && canEditProfile && (
         <div
           className="fixed inset-0 z-[70] flex items-center justify-center bg-slate-900/30 p-4 backdrop-blur-sm"
           onClick={() => setHistoryOpen(false)}
@@ -317,7 +333,7 @@ export function PatientWorkspace({ snapshot, selectedPatientId, onSelectPatient,
         </div>
       )}
 
-      {(qrOpen || editOpen) && (
+      {(qrOpen || (editOpen && canEditProfile)) && (
         <div
           className="fixed inset-0 z-[70] flex items-center justify-center bg-slate-900/30 p-4 backdrop-blur-sm"
           onClick={() => {

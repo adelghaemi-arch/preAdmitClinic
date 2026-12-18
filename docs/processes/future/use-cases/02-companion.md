@@ -1,22 +1,24 @@
 # یوزکیس‌های نقش همراه سلامتجو (`patient`)
 
-نقش workspace برای پیگیری پرونده‌هایی با رابطه غیر از `self`. با `COMPANION_FEATURE_ENABLED = false` از سوییچر پنهان است؛ سناریوها برای طراحی محصول نوشته شده‌اند.
+نقش workspace برای پیگیری پرونده‌هایی با رابطه غیر از `self`.
+
+> **موج ۹ — Companion Ops:** لینک سرور + CMP-07 زنده در [`../../use-cases/07-companion.md`](../../use-cases/07-companion.md). موج ۷ Lite (نقش + نوتیف فراخوان) باقی است. بدون SMS آزاد؛ visibility CRUD و CMP-08…11 هنوز future.
 
 ## فهرست
 
-| شناسه | نام | اکشن فنی |
-|-------|-----|----------|
-| UC-CMP-01 | ورود و فعال‌سازی نقش همراه | OTP / سوییچ نقش |
-| UC-CMP-02 | مشاهده فهرست سلامتجویان لینک‌شده | links + snapshot |
-| UC-CMP-03 | پیگیری داشبورد پرونده مجاز | `GET_FULL_SNAPSHOT` |
-| UC-CMP-04 | مشاهده وضعیت پرسشنامه | خواندن |
-| UC-CMP-05 | مشاهده نقشه مسیر | خواندن |
-| UC-CMP-06 | مشاهده گزارش مجاز | خواندن |
-| UC-CMP-07 | اعلام حضور به‌جای سلامتجو | `PATIENT_STATION_CHECKIN` |
-| UC-CMP-08 | خواندن اعلان‌ها | `MARK_ALERTS_READ` |
-| UC-CMP-09 | به‌روزرسانی مختصات منزل | `UPDATE_PATIENT_HOME` |
-| UC-CMP-10 | قطع لینک همراهی | `UNLINK_COMPANION` |
-| UC-CMP-11 | مدیریت نشست‌های خود | `REVOKE_*` |
+| شناسه | نام | اکشن فنی | وضعیت |
+|-------|-----|----------|--------|
+| UC-CMP-01 | ورود و فعال‌سازی نقش همراه | OTP / سوییچ نقش | Lite موج ۷ |
+| UC-CMP-02 | مشاهده فهرست سلامتجویان لینک‌شده | `GET/POST /api/companion-links` | **زنده — موج ۹** |
+| UC-CMP-03 | پیگیری داشبورد پرونده مجاز | hydrate links + day stations | اسکلت غنی‌تر موج ۹ |
+| UC-CMP-04 | مشاهده وضعیت پرسشنامه | خواندن | future |
+| UC-CMP-05 | مشاهده نقشه مسیر | خواندن | اسکلت |
+| UC-CMP-06 | مشاهده گزارش مجاز | خواندن | future |
+| UC-CMP-07 | اعلام حضور به‌جای سلامتجو | `PATIENT_STATION_CHECKIN` + Guid | **زنده — موج ۹** |
+| UC-CMP-08 | خواندن اعلان‌ها | `MARK_ALERTS_READ` | future |
+| UC-CMP-09 | به‌روزرسانی مختصات منزل | `UPDATE_PATIENT_HOME` | future برای همراه |
+| UC-CMP-10 | قطع لینک همراهی | `DELETE /api/companion-links/patients/{id}` | **زنده — موج ۹** |
+| UC-CMP-11 | مدیریت نشست‌های خود | `REVOKE_*` | عمومی auth |
 
 ---
 

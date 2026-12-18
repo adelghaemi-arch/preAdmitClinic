@@ -297,6 +297,14 @@ namespace Nabz.Database.EF.Sql.Migrations
                     b.Property<DateTime>("CreatedAt")
                         .HasColumnType("datetime2");
 
+                    b.Property<string>("ExternalHisReceptionId")
+                        .HasMaxLength(64)
+                        .HasColumnType("nvarchar(64)");
+
+                    b.Property<string>("HisInsuranceExternalId")
+                        .HasMaxLength(64)
+                        .HasColumnType("nvarchar(64)");
+
                     b.Property<DateTime>("OpenedAt")
                         .HasColumnType("datetime2");
 
@@ -320,6 +328,115 @@ namespace Nabz.Database.EF.Sql.Migrations
                     b.ToTable("ClinicalVisits");
                 });
 
+            modelBuilder.Entity("Nabz.Domain.Entities.CompanionLink", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<Guid>("CompanionUserId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<Guid>("PatientId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<string>("Permission")
+                        .IsRequired()
+                        .HasMaxLength(16)
+                        .HasColumnType("nvarchar(16)");
+
+                    b.Property<string>("Relationship")
+                        .IsRequired()
+                        .HasMaxLength(32)
+                        .HasColumnType("nvarchar(32)");
+
+                    b.Property<DateTime>("UpdatedAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<bool>("VisAllergies")
+                        .HasColumnType("bit");
+
+                    b.Property<bool>("VisClinicalIntake")
+                        .HasColumnType("bit");
+
+                    b.Property<bool>("VisDiagnoses")
+                        .HasColumnType("bit");
+
+                    b.Property<bool>("VisFamilyHistory")
+                        .HasColumnType("bit");
+
+                    b.Property<bool>("VisJourney")
+                        .HasColumnType("bit");
+
+                    b.Property<bool>("VisMedications")
+                        .HasColumnType("bit");
+
+                    b.Property<bool>("VisReports")
+                        .HasColumnType("bit");
+
+                    b.Property<bool>("VisResults")
+                        .HasColumnType("bit");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("PatientId");
+
+                    b.HasIndex("CompanionUserId", "PatientId")
+                        .IsUnique();
+
+                    b.ToTable("CompanionLinks");
+                });
+
+            modelBuilder.Entity("Nabz.Domain.Entities.ContractDayQuota", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<Guid>("ContractId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<DateOnly>("Date")
+                        .HasColumnType("date");
+
+                    b.Property<string>("FillFormula")
+                        .IsRequired()
+                        .HasMaxLength(32)
+                        .HasColumnType("nvarchar(32)");
+
+                    b.Property<string>("GenderFilter")
+                        .IsRequired()
+                        .HasMaxLength(16)
+                        .HasColumnType("nvarchar(16)");
+
+                    b.Property<int?>("MaxAge")
+                        .HasColumnType("int");
+
+                    b.Property<int?>("MinAge")
+                        .HasColumnType("int");
+
+                    b.Property<string>("Notes")
+                        .HasMaxLength(512)
+                        .HasColumnType("nvarchar(512)");
+
+                    b.Property<int>("TotalCap")
+                        .HasColumnType("int");
+
+                    b.Property<DateTime>("UpdatedAt")
+                        .HasColumnType("datetime2");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("ContractId", "Date")
+                        .IsUnique();
+
+                    b.ToTable("ContractDayQuotas");
+                });
+
             modelBuilder.Entity("Nabz.Domain.Entities.ContractMember", b =>
                 {
                     b.Property<Guid>("Id")
@@ -327,6 +444,11 @@ namespace Nabz.Database.EF.Sql.Migrations
 
                     b.Property<string>("AbandonedAtStep")
                         .HasColumnType("nvarchar(max)");
+
+                    b.Property<string>("AppointmentStatus")
+                        .IsRequired()
+                        .HasMaxLength(32)
+                        .HasColumnType("nvarchar(32)");
 
                     b.Property<string>("AssignedPathwayCode")
                         .HasColumnType("nvarchar(max)");
@@ -622,6 +744,63 @@ namespace Nabz.Database.EF.Sql.Migrations
                     b.ToTable("CorporateContracts");
                 });
 
+            modelBuilder.Entity("Nabz.Domain.Entities.DayVisitStation", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<DateTime?>("CalledAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<Guid?>("CalledByUserId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<DateTime?>("CheckedInAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<Guid>("ClinicId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<Guid>("PatientId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<string>("RoomCode")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("nvarchar(64)");
+
+                    b.Property<string>("Status")
+                        .IsRequired()
+                        .HasMaxLength(32)
+                        .HasColumnType("nvarchar(32)");
+
+                    b.Property<int>("StepOrder")
+                        .HasColumnType("int");
+
+                    b.Property<string>("TitleFa")
+                        .IsRequired()
+                        .HasMaxLength(256)
+                        .HasColumnType("nvarchar(256)");
+
+                    b.Property<DateTime>("UpdatedAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<DateOnly>("VisitDate")
+                        .HasColumnType("date");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("PatientId", "VisitDate", "StepOrder")
+                        .IsUnique();
+
+                    b.HasIndex("ClinicId", "RoomCode", "VisitDate", "Status");
+
+                    b.ToTable("DayVisitStations");
+                });
+
             modelBuilder.Entity("Nabz.Domain.Entities.EvidencePackage", b =>
                 {
                     b.Property<Guid>("Id")
@@ -703,6 +882,46 @@ namespace Nabz.Database.EF.Sql.Migrations
                         .IsUnique();
 
                     b.ToTable("FormAnswers");
+                });
+
+            modelBuilder.Entity("Nabz.Domain.Entities.FormChannelPointer", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<Guid?>("ActiveFormDefinitionId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<Guid>("ClinicId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<string>("Code")
+                        .IsRequired()
+                        .HasMaxLength(128)
+                        .HasColumnType("nvarchar(128)");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<int>("Kind")
+                        .HasColumnType("int");
+
+                    b.Property<Guid?>("PreviewFormDefinitionId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<DateTime>("UpdatedAt")
+                        .HasColumnType("datetime2");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("ActiveFormDefinitionId");
+
+                    b.HasIndex("PreviewFormDefinitionId");
+
+                    b.HasIndex("ClinicId", "Kind", "Code")
+                        .IsUnique();
+
+                    b.ToTable("FormChannelPointers");
                 });
 
             modelBuilder.Entity("Nabz.Domain.Entities.FormDefinition", b =>
@@ -851,10 +1070,14 @@ namespace Nabz.Database.EF.Sql.Migrations
 
                     b.Property<string>("FormCode")
                         .IsRequired()
-                        .HasColumnType("nvarchar(max)");
+                        .HasMaxLength(128)
+                        .HasColumnType("nvarchar(128)");
 
                     b.Property<Guid>("FormId")
                         .HasColumnType("uniqueidentifier");
+
+                    b.Property<int>("FormVersion")
+                        .HasColumnType("int");
 
                     b.Property<bool>("IncludeAudienceHidden")
                         .HasColumnType("bit");
@@ -882,6 +1105,14 @@ namespace Nabz.Database.EF.Sql.Migrations
 
                     b.HasIndex("PatientId", "FormId")
                         .IsUnique()
+                        .HasFilter("[AuthorUserId] IS NULL AND [VisitId] IS NULL");
+
+                    b.HasIndex("PatientId", "Status")
+                        .HasDatabaseName("IX_FormResponses_Preadmit_Patient_Status")
+                        .HasFilter("[AuthorUserId] IS NULL AND [VisitId] IS NULL");
+
+                    b.HasIndex("PatientId", "FormCode", "Status")
+                        .HasDatabaseName("IX_FormResponses_Preadmit_Patient_Code_Status")
                         .HasFilter("[AuthorUserId] IS NULL AND [VisitId] IS NULL");
 
                     b.HasIndex("PatientId", "FormId", "AuthorUserId", "VisitId")
@@ -1017,9 +1248,72 @@ namespace Nabz.Database.EF.Sql.Migrations
 
                     b.HasKey("Id");
 
-                    b.HasIndex("PatientId");
+                    b.HasIndex("PatientId", "CapturedAt")
+                        .HasDatabaseName("IX_GpsPoints_Patient_CapturedAt");
 
                     b.ToTable("GpsPoints");
+                });
+
+            modelBuilder.Entity("Nabz.Domain.Entities.HisCatalogItem", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<Guid>("ClinicId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<string>("Code")
+                        .HasMaxLength(64)
+                        .HasColumnType("nvarchar(64)");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<string>("ExternalId")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("nvarchar(64)");
+
+                    b.Property<bool>("IsActive")
+                        .HasColumnType("bit");
+
+                    b.Property<string>("Kind")
+                        .IsRequired()
+                        .HasMaxLength(32)
+                        .HasColumnType("nvarchar(32)");
+
+                    b.Property<DateTime?>("LastSyncedAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<string>("ParentExternalId")
+                        .HasMaxLength(64)
+                        .HasColumnType("nvarchar(64)");
+
+                    b.Property<string>("SecondaryExternalId")
+                        .HasMaxLength(64)
+                        .HasColumnType("nvarchar(64)");
+
+                    b.Property<string>("SourceSystem")
+                        .IsRequired()
+                        .HasMaxLength(32)
+                        .HasColumnType("nvarchar(32)");
+
+                    b.Property<string>("Title")
+                        .IsRequired()
+                        .HasMaxLength(400)
+                        .HasColumnType("nvarchar(400)");
+
+                    b.Property<DateTime>("UpdatedAt")
+                        .HasColumnType("datetime2");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("ClinicId", "Kind", "ExternalId")
+                        .IsUnique();
+
+                    b.HasIndex("ClinicId", "Kind", "IsActive");
+
+                    b.ToTable("HisCatalogItems");
                 });
 
             modelBuilder.Entity("Nabz.Domain.Entities.HisExternalValueMap", b =>
@@ -1233,6 +1527,134 @@ namespace Nabz.Database.EF.Sql.Migrations
                     b.ToTable("HisPatientStagings");
                 });
 
+            modelBuilder.Entity("Nabz.Domain.Entities.HisReception", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<Guid>("ClinicId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<string>("ExternalReceptionId")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("nvarchar(64)");
+
+                    b.Property<string>("FirstName")
+                        .IsRequired()
+                        .HasMaxLength(100)
+                        .HasColumnType("nvarchar(100)");
+
+                    b.Property<string>("GenderRaw")
+                        .HasMaxLength(100)
+                        .HasColumnType("nvarchar(100)");
+
+                    b.Property<string>("HisInsuranceExternalId")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("nvarchar(64)");
+
+                    b.Property<bool>("IsCancelled")
+                        .HasColumnType("bit");
+
+                    b.Property<string>("LastName")
+                        .IsRequired()
+                        .HasMaxLength(100)
+                        .HasColumnType("nvarchar(100)");
+
+                    b.Property<DateTime?>("LastSyncedAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<string>("NationalId")
+                        .HasMaxLength(20)
+                        .HasColumnType("nvarchar(20)");
+
+                    b.Property<Guid?>("PersonId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<string>("PhoneRaw")
+                        .HasMaxLength(32)
+                        .HasColumnType("nvarchar(32)");
+
+                    b.Property<DateOnly?>("ReceptionDate")
+                        .HasColumnType("date");
+
+                    b.Property<DateTime>("UpdatedAt")
+                        .HasColumnType("datetime2");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("PersonId");
+
+                    b.HasIndex("ClinicId", "HisInsuranceExternalId", "ExternalReceptionId")
+                        .IsUnique();
+
+                    b.HasIndex("ClinicId", "HisInsuranceExternalId", "ReceptionDate");
+
+                    b.ToTable("HisReceptions");
+                });
+
+            modelBuilder.Entity("Nabz.Domain.Entities.HisReceptionResult", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<Guid>("ClinicId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<string>("DomainRaw")
+                        .HasMaxLength(200)
+                        .HasColumnType("nvarchar(200)");
+
+                    b.Property<string>("ExternalLineId")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("nvarchar(64)");
+
+                    b.Property<string>("ExternalReceptionId")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("nvarchar(64)");
+
+                    b.Property<DateTime?>("LastSyncedAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<string>("ServiceExternalId")
+                        .HasMaxLength(64)
+                        .HasColumnType("nvarchar(64)");
+
+                    b.Property<string>("StatusRaw")
+                        .HasMaxLength(100)
+                        .HasColumnType("nvarchar(100)");
+
+                    b.Property<string>("Title")
+                        .IsRequired()
+                        .HasMaxLength(400)
+                        .HasColumnType("nvarchar(400)");
+
+                    b.Property<DateTime>("UpdatedAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<string>("ValueRaw")
+                        .HasMaxLength(1000)
+                        .HasColumnType("nvarchar(1000)");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("ClinicId", "ExternalReceptionId");
+
+                    b.HasIndex("ClinicId", "ExternalReceptionId", "ExternalLineId")
+                        .IsUnique();
+
+                    b.ToTable("HisReceptionResults");
+                });
+
             modelBuilder.Entity("Nabz.Domain.Entities.IntakeDocumentFile", b =>
                 {
                     b.Property<Guid>("Id")
@@ -1270,7 +1692,9 @@ namespace Nabz.Database.EF.Sql.Migrations
 
                     b.HasKey("Id");
 
-                    b.HasIndex("GroupId");
+                    b.HasIndex("GroupId")
+                        .HasDatabaseName("IX_IntakeDocumentFiles_Group_Active")
+                        .HasFilter("[DeletedAt] IS NULL");
 
                     b.ToTable("IntakeDocumentFiles");
                 });
@@ -1308,7 +1732,8 @@ namespace Nabz.Database.EF.Sql.Migrations
 
                     b.HasKey("Id");
 
-                    b.HasIndex("PatientId");
+                    b.HasIndex("PatientId", "UploadedAt")
+                        .HasDatabaseName("IX_IntakeDocumentGroups_Patient_UploadedAt");
 
                     b.ToTable("IntakeDocumentGroups");
                 });
@@ -1388,6 +1813,64 @@ namespace Nabz.Database.EF.Sql.Migrations
                     b.HasIndex("Mobile", "Purpose", "ExpiresAt");
 
                     b.ToTable("OtpChallenges");
+                });
+
+            modelBuilder.Entity("Nabz.Domain.Entities.PacsStudy", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<Guid>("ClinicId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<string>("ExternalStudyId")
+                        .IsRequired()
+                        .HasMaxLength(128)
+                        .HasColumnType("nvarchar(128)");
+
+                    b.Property<DateTime?>("LastSyncedAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<string>("Modality")
+                        .IsRequired()
+                        .HasMaxLength(16)
+                        .HasColumnType("nvarchar(16)");
+
+                    b.Property<Guid?>("PatientId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<string>("SourceSystem")
+                        .IsRequired()
+                        .HasMaxLength(32)
+                        .HasColumnType("nvarchar(32)");
+
+                    b.Property<string>("Status")
+                        .IsRequired()
+                        .HasMaxLength(32)
+                        .HasColumnType("nvarchar(32)");
+
+                    b.Property<DateOnly?>("StudyDate")
+                        .HasColumnType("date");
+
+                    b.Property<string>("TitleFa")
+                        .IsRequired()
+                        .HasMaxLength(400)
+                        .HasColumnType("nvarchar(400)");
+
+                    b.Property<DateTime>("UpdatedAt")
+                        .HasColumnType("datetime2");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("PatientId");
+
+                    b.HasIndex("ClinicId", "ExternalStudyId")
+                        .IsUnique();
+
+                    b.ToTable("PacsStudies");
                 });
 
             modelBuilder.Entity("Nabz.Domain.Entities.PathwayDefinition", b =>
@@ -1695,7 +2178,8 @@ namespace Nabz.Database.EF.Sql.Migrations
 
                     b.HasKey("Id");
 
-                    b.HasIndex("PatientId");
+                    b.HasIndex("PatientId", "Kind", "DeletedAt")
+                        .HasDatabaseName("IX_PatientPhotos_Patient_Kind_Deleted");
 
                     b.ToTable("PatientPhotos");
                 });
@@ -1990,6 +2474,186 @@ namespace Nabz.Database.EF.Sql.Migrations
                     b.ToTable("SmsCampaignTemplates");
                 });
 
+            modelBuilder.Entity("Nabz.Domain.Entities.ClinicalChartSummaryReadModel", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<Guid>("AuthorUserId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<DateTime>("BuiltAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<Guid>("ClinicId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<int>("FilledCount")
+                        .HasColumnType("int");
+
+                    b.Property<string>("FormCode")
+                        .IsRequired()
+                        .HasMaxLength(128)
+                        .HasColumnType("nvarchar(128)");
+
+                    b.Property<Guid>("FormId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<string>("FormTitle")
+                        .IsRequired()
+                        .HasMaxLength(256)
+                        .HasColumnType("nvarchar(256)");
+
+                    b.Property<int>("ItemCount")
+                        .HasColumnType("int");
+
+                    b.Property<Guid>("PatientId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<int>("RedFlagCount")
+                        .HasColumnType("int");
+
+                    b.Property<Guid>("ResponseId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<int>("SchemaVersion")
+                        .HasColumnType("int");
+
+                    b.Property<DateTime>("SourceUpdatedAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<int>("SpecialCount")
+                        .HasColumnType("int");
+
+                    b.Property<string>("Status")
+                        .IsRequired()
+                        .HasMaxLength(32)
+                        .HasColumnType("nvarchar(32)");
+
+                    b.Property<DateTime?>("SubmittedAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<string>("SummaryJson")
+                        .IsRequired()
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<DateTime>("UpdatedAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<Guid>("VisitId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("FormId");
+
+                    b.HasIndex("ResponseId")
+                        .IsUnique();
+
+                    b.HasIndex("VisitId");
+
+                    b.HasIndex("PatientId", "VisitId");
+
+                    b.ToTable("ClinicalChartSummaryReadModels");
+                });
+
+            modelBuilder.Entity("Nabz.Domain.Entities.SpecialistChartReadModel", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<DateTime>("BuiltAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<string>("ChartJson")
+                        .IsRequired()
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<Guid>("ClinicId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<Guid>("PatientId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<int>("SchemaVersion")
+                        .HasColumnType("int");
+
+                    b.Property<DateTime>("UpdatedAt")
+                        .HasColumnType("datetime2");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("PatientId")
+                        .IsUnique();
+
+                    b.ToTable("SpecialistChartReadModels");
+                });
+
+            modelBuilder.Entity("Nabz.Domain.Entities.StaffNotice", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<bool>("Acknowledged")
+                        .HasColumnType("bit");
+
+                    b.Property<DateTime?>("AcknowledgedAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<Guid?>("AcknowledgedByUserId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<string>("AudienceRoles")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("nvarchar(64)");
+
+                    b.Property<string>("Body")
+                        .IsRequired()
+                        .HasMaxLength(1000)
+                        .HasColumnType("nvarchar(1000)");
+
+                    b.Property<Guid?>("ClinicId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<string>("Kind")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("nvarchar(64)");
+
+                    b.Property<Guid?>("PatientId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<string>("Title")
+                        .IsRequired()
+                        .HasMaxLength(200)
+                        .HasColumnType("nvarchar(200)");
+
+                    b.Property<DateTime>("UpdatedAt")
+                        .HasColumnType("datetime2");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("ClinicId");
+
+                    b.HasIndex("PatientId");
+
+                    b.HasIndex("Acknowledged", "CreatedAt");
+
+                    b.HasIndex("Kind", "PatientId", "Acknowledged");
+
+                    b.ToTable("StaffNotices");
+                });
+
             modelBuilder.Entity("Nabz.Domain.Entities.User", b =>
                 {
                     b.Property<Guid>("Id")
@@ -2096,6 +2760,36 @@ namespace Nabz.Database.EF.Sql.Migrations
                     b.Navigation("Patient");
                 });
 
+            modelBuilder.Entity("Nabz.Domain.Entities.CompanionLink", b =>
+                {
+                    b.HasOne("Nabz.Domain.Entities.User", "CompanionUser")
+                        .WithMany()
+                        .HasForeignKey("CompanionUserId")
+                        .OnDelete(DeleteBehavior.NoAction)
+                        .IsRequired();
+
+                    b.HasOne("Nabz.Domain.Entities.Patient", "Patient")
+                        .WithMany()
+                        .HasForeignKey("PatientId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("CompanionUser");
+
+                    b.Navigation("Patient");
+                });
+
+            modelBuilder.Entity("Nabz.Domain.Entities.ContractDayQuota", b =>
+                {
+                    b.HasOne("Nabz.Domain.Entities.CorporateContract", "Contract")
+                        .WithMany()
+                        .HasForeignKey("ContractId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("Contract");
+                });
+
             modelBuilder.Entity("Nabz.Domain.Entities.ContractMember", b =>
                 {
                     b.HasOne("Nabz.Domain.Entities.CorporateContract", "Contract")
@@ -2167,6 +2861,25 @@ namespace Nabz.Database.EF.Sql.Migrations
                     b.Navigation("Clinic");
                 });
 
+            modelBuilder.Entity("Nabz.Domain.Entities.DayVisitStation", b =>
+                {
+                    b.HasOne("Nabz.Domain.Entities.Clinic", "Clinic")
+                        .WithMany()
+                        .HasForeignKey("ClinicId")
+                        .OnDelete(DeleteBehavior.NoAction)
+                        .IsRequired();
+
+                    b.HasOne("Nabz.Domain.Entities.Patient", "Patient")
+                        .WithMany()
+                        .HasForeignKey("PatientId")
+                        .OnDelete(DeleteBehavior.NoAction)
+                        .IsRequired();
+
+                    b.Navigation("Clinic");
+
+                    b.Navigation("Patient");
+                });
+
             modelBuilder.Entity("Nabz.Domain.Entities.EvidencePackage", b =>
                 {
                     b.HasOne("Nabz.Domain.Entities.Patient", "Patient")
@@ -2187,6 +2900,23 @@ namespace Nabz.Database.EF.Sql.Migrations
                         .IsRequired();
 
                     b.Navigation("Response");
+                });
+
+            modelBuilder.Entity("Nabz.Domain.Entities.FormChannelPointer", b =>
+                {
+                    b.HasOne("Nabz.Domain.Entities.FormDefinition", "ActiveFormDefinition")
+                        .WithMany()
+                        .HasForeignKey("ActiveFormDefinitionId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
+                    b.HasOne("Nabz.Domain.Entities.FormDefinition", "PreviewFormDefinition")
+                        .WithMany()
+                        .HasForeignKey("PreviewFormDefinitionId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
+                    b.Navigation("ActiveFormDefinition");
+
+                    b.Navigation("PreviewFormDefinition");
                 });
 
             modelBuilder.Entity("Nabz.Domain.Entities.FormItem", b =>
@@ -2267,6 +2997,17 @@ namespace Nabz.Database.EF.Sql.Migrations
                     b.Navigation("Patient");
                 });
 
+            modelBuilder.Entity("Nabz.Domain.Entities.HisCatalogItem", b =>
+                {
+                    b.HasOne("Nabz.Domain.Entities.Clinic", "Clinic")
+                        .WithMany()
+                        .HasForeignKey("ClinicId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("Clinic");
+                });
+
             modelBuilder.Entity("Nabz.Domain.Entities.HisExternalValueMap", b =>
                 {
                     b.HasOne("Nabz.Domain.Entities.Clinic", "Clinic")
@@ -2314,6 +3055,35 @@ namespace Nabz.Database.EF.Sql.Migrations
                     b.Navigation("MatchedPerson");
                 });
 
+            modelBuilder.Entity("Nabz.Domain.Entities.HisReception", b =>
+                {
+                    b.HasOne("Nabz.Domain.Entities.Clinic", "Clinic")
+                        .WithMany()
+                        .HasForeignKey("ClinicId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.HasOne("Nabz.Domain.Entities.Person", "Person")
+                        .WithMany()
+                        .HasForeignKey("PersonId")
+                        .OnDelete(DeleteBehavior.NoAction);
+
+                    b.Navigation("Clinic");
+
+                    b.Navigation("Person");
+                });
+
+            modelBuilder.Entity("Nabz.Domain.Entities.HisReceptionResult", b =>
+                {
+                    b.HasOne("Nabz.Domain.Entities.Clinic", "Clinic")
+                        .WithMany()
+                        .HasForeignKey("ClinicId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("Clinic");
+                });
+
             modelBuilder.Entity("Nabz.Domain.Entities.IntakeDocumentFile", b =>
                 {
                     b.HasOne("Nabz.Domain.Entities.IntakeDocumentGroup", "Group")
@@ -2345,6 +3115,24 @@ namespace Nabz.Database.EF.Sql.Migrations
                         .IsRequired();
 
                     b.Navigation("User");
+                });
+
+            modelBuilder.Entity("Nabz.Domain.Entities.PacsStudy", b =>
+                {
+                    b.HasOne("Nabz.Domain.Entities.Clinic", "Clinic")
+                        .WithMany()
+                        .HasForeignKey("ClinicId")
+                        .OnDelete(DeleteBehavior.NoAction)
+                        .IsRequired();
+
+                    b.HasOne("Nabz.Domain.Entities.Patient", "Patient")
+                        .WithMany()
+                        .HasForeignKey("PatientId")
+                        .OnDelete(DeleteBehavior.NoAction);
+
+                    b.Navigation("Clinic");
+
+                    b.Navigation("Patient");
                 });
 
             modelBuilder.Entity("Nabz.Domain.Entities.PathwayStationDef", b =>
@@ -2439,6 +3227,45 @@ namespace Nabz.Database.EF.Sql.Migrations
                         .IsRequired();
 
                     b.Navigation("ChangedByUser");
+
+                    b.Navigation("Patient");
+                });
+
+            modelBuilder.Entity("Nabz.Domain.Entities.ClinicalChartSummaryReadModel", b =>
+                {
+                    b.HasOne("Nabz.Domain.Entities.Patient", "Patient")
+                        .WithMany()
+                        .HasForeignKey("PatientId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("Patient");
+                });
+
+            modelBuilder.Entity("Nabz.Domain.Entities.SpecialistChartReadModel", b =>
+                {
+                    b.HasOne("Nabz.Domain.Entities.Patient", "Patient")
+                        .WithMany()
+                        .HasForeignKey("PatientId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("Patient");
+                });
+
+            modelBuilder.Entity("Nabz.Domain.Entities.StaffNotice", b =>
+                {
+                    b.HasOne("Nabz.Domain.Entities.Clinic", "Clinic")
+                        .WithMany()
+                        .HasForeignKey("ClinicId")
+                        .OnDelete(DeleteBehavior.NoAction);
+
+                    b.HasOne("Nabz.Domain.Entities.Patient", "Patient")
+                        .WithMany()
+                        .HasForeignKey("PatientId")
+                        .OnDelete(DeleteBehavior.NoAction);
+
+                    b.Navigation("Clinic");
 
                     b.Navigation("Patient");
                 });

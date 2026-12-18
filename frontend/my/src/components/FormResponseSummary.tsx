@@ -1,10 +1,10 @@
 /*
  File: frontend/my/src/components/FormResponseSummary.tsx
- Description: خلاصه پاسخ پرسشنامه — مود اولویت بالینی (مثبت/توضیح/هشدار) و پرسشنامه کامل
+ Description: خلاصه پاسخ پرسشنامه — مود اولویت بالینی / کامل؛ chrome=embedded جمع‌شونده روی chart
  Parent Dependencies: form-engine, types/clinic, person-identity, persian
  */
-import React, { useEffect, useMemo, useState } from "react";
-import { AlertTriangle, ChevronDown, FileText, ListFilter } from "lucide-react";
+import React, { forwardRef, useEffect, useImperativeHandle, useMemo, useState } from "react";
+import { AlertTriangle, ChevronDown, ClipboardList, FileText, ListFilter } from "lucide-react";
 import type { ClinicSnapshot, FormDefinition, PatientFullDto } from "@/types/clinic";
 import {
   answersBySection,
@@ -16,11 +16,17 @@ import {
   type FormAnswerRow,
   type SectionAnswerBundle,
 } from "@/lib/form-engine";
-import { formatFaDate, toFaDigits } from "@/lib/persian";
-import { ageFromBirthIso } from "@/lib/person-identity";
+import { formatFaDate, formatFaPastDayLabel, toFaDigits } from "@/lib/persian";
+import { formatBirthIsoWithAge, isBirthDateFieldMeta } from "@/lib/person-identity";
 import { isIsoDay } from "@/lib/date-iso";
+import { CHART_ANCHOR, scrollChartAnchor } from "@/lib/specialist-risk-brief";
 
 export type FormSummaryViewMode = "flags" | "full";
+
+export type FormResponseSummaryHandle = {
+  /** باز کردن پوسته + بخش و اسکرول به پاسخ */
+  focusItem: (sectionId: string, itemCode: string) => void;
+};
 
 interface FormResponseSummaryProps {
   patient: PatientFullDto;
@@ -31,42 +37,60 @@ interface FormResponseSummaryProps {
   viewMode?: FormSummaryViewMode;
   expandAllSections?: boolean;
   showAiPayloadToggle?: boolean;
-}
-
-function isBirthDateItem(item: FormAnswerRow["item"]): boolean {
-  if (item.prefillFromPatient === "birthDate") return true;
-  return /birthDate|birth_date|تاریخ\s*تولد/i.test(`${item.code} ${item.labelFa}`);
+  /**
+   * default: عنوان + محتوا باز
+   * embedded: روی chart — ردیف جمع‌شونده با آمار (مثل فرم جلسه)
+   */
+  chrome?: "default" | "embedded";
+  /** فقط embedded — پیش‌فرض جمع‌شده */
+  defaultExpanded?: boolean;
 }
 
 function formatAnswerDisplay(row: FormAnswerRow, patient: PatientFullDto): string {
   const { item, answer } = row;
   if (item.inputType === "yn_unk") return ynLabel(answer.valueCode);
   if (item.inputType === "date" && isIsoDay(answer.valueRaw)) {
-    const fa = formatFaDate(answer.valueRaw);
-    if (isBirthDateItem(item)) {
-      const age = ageFromBirthIso(answer.valueRaw) ?? patient.age ?? null;
-      if (age != null) return `${fa} (${toFaDigits(age)} ساله)`;
+    if (
+      isBirthDateFieldMeta({
+        code: item.code,
+        labelFa: item.labelFa,
+        prefillFromPatient: item.prefillFromPatient,
+      })
+    ) {
+      return formatBirthIsoWithAge(answer.valueRaw, patient.age);
     }
-    return fa;
+    return formatFaDate(answer.valueRaw);
   }
   // همهٔ ارقام نمایشی فارسی — مقدار خام ممکن است لاتین باشد
   const raw = (answer.valueRaw || "").trim();
   return raw ? toFaDigits(raw) : "—";
 }
 
-function AnswerRowView({ row, patient }: { row: FormAnswerRow; patient: PatientFullDto }) {
+function AnswerRowView({
+  row,
+  patient,
+  highlight,
+}: {
+  row: FormAnswerRow;
+  patient: PatientFullDto;
+  highlight?: boolean;
+}) {
   const value = formatAnswerDisplay(row, patient);
   const notes =
     row.hasNotes || (row.answer.notes.trim() && (row.item.inputType !== "yn_unk" || row.answer.valueCode === "yes"))
       ? row.answer.notes.trim()
       : "";
-  const emphasized = row.isRedFlag || Boolean(notes);
+  // مورد خاص (بله / سابقه دارد) همان تم کهربایی توضیح — نه فقط bold
+  const emphasized = row.isRedFlag || Boolean(notes) || row.isSpecial;
   return (
     <div
-      className={`rounded-md px-2 py-1 text-[11px] leading-snug ${emphasized ? "sm:col-span-2" : ""} ${
+      id={`form-answer-${row.item.code}`}
+      className={`rounded-md px-2 py-1 text-[11px] leading-snug transition ${emphasized ? "sm:col-span-2" : ""} ${
+        highlight ? "ring-2 ring-amber-400 ring-offset-1" : ""
+      } ${
         row.isRedFlag
           ? "border border-rose-200 bg-rose-50 text-rose-950"
-          : notes
+          : emphasized
             ? "border border-amber-200 bg-amber-50/80 text-slate-800"
             : "text-slate-700"
       }`}
@@ -81,11 +105,14 @@ function AnswerRowView({ row, patient }: { row: FormAnswerRow; patient: PatientF
         {!row.isRedFlag && notes ? (
           <span className="rounded bg-amber-100 px-1 py-0.5 text-[9px] font-bold text-amber-900">نکته</span>
         ) : null}
+        {!row.isRedFlag && !notes && row.isSpecial ? (
+          <span className="rounded bg-amber-100 px-1 py-0.5 text-[9px] font-bold text-amber-900">مورد خاص</span>
+        ) : null}
         <span className="min-w-0">
           <span className="text-slate-500">{row.item.labelFa}: </span>
           <span
             className={
-              row.isRedFlag || (row.item.inputType === "yn_unk" && row.answer.valueCode === "yes")
+              row.isRedFlag || row.isSpecial
                 ? "font-semibold text-slate-900"
                 : "font-medium text-slate-800"
             }
@@ -94,25 +121,64 @@ function AnswerRowView({ row, patient }: { row: FormAnswerRow; patient: PatientF
           </span>
         </span>
       </div>
-      {notes && emphasized ? (
+      {notes ? (
         <div className="mt-0.5 text-[10px] leading-snug text-slate-600">توضیح: {notes}</div>
       ) : null}
     </div>
   );
 }
 
-function SectionDrillDown({
+/** سوئیچ اولویت / کامل — همان مدل برای پیش‌پذیرش و خلاصه فرم جلسه */
+export function FormSummaryViewToggle({
+  mode,
+  onChange,
+  fullLabel = "پرسشنامه کامل",
+}: {
+  mode: FormSummaryViewMode;
+  onChange: (mode: FormSummaryViewMode) => void;
+  fullLabel?: string;
+}) {
+  return (
+    <div className="inline-flex rounded-xl border border-slate-200 bg-slate-50 p-0.5 text-[11px]">
+      <button
+        type="button"
+        onClick={() => onChange("flags")}
+        className={`inline-flex items-center gap-1 rounded-lg px-3 py-1.5 font-semibold transition ${
+          mode === "flags" ? "bg-white text-teal-800 shadow-sm" : "text-slate-500 hover:text-slate-700"
+        }`}
+      >
+        <ListFilter className="h-3.5 w-3.5" />
+        اولویت بالینی
+      </button>
+      <button
+        type="button"
+        onClick={() => onChange("full")}
+        className={`inline-flex items-center gap-1 rounded-lg px-3 py-1.5 font-semibold transition ${
+          mode === "full" ? "bg-white text-teal-800 shadow-sm" : "text-slate-500 hover:text-slate-700"
+        }`}
+      >
+        <FileText className="h-3.5 w-3.5" />
+        {fullLabel}
+      </button>
+    </div>
+  );
+}
+
+/** آکوردئون بخش‌ها — یک ساختار برای پیش‌پذیرش و chart بالینی */
+export function FormSummarySectionList({
   bundles,
   expandAll,
   openSectionId,
   onOpenSection,
   patient,
+  highlightItemCode,
 }: {
   bundles: SectionAnswerBundle[];
   expandAll: boolean;
   openSectionId: string | null;
   onOpenSection: (id: string | null) => void;
   patient: PatientFullDto;
+  highlightItemCode?: string | null;
 }) {
   if (!bundles.length) {
     return (
@@ -168,7 +234,12 @@ function SectionDrillDown({
                 {/* دو ستونه فشرده تا فهرست دموگرافیک ارتفاع زیادی نگیرد */}
                 <div className="grid gap-x-3 gap-y-0.5 sm:grid-cols-2">
                   {bundle.rows.map((row) => (
-                    <AnswerRowView key={row.item.code} row={row} patient={patient} />
+                    <AnswerRowView
+                      key={row.item.code}
+                      row={row}
+                      patient={patient}
+                      highlight={highlightItemCode === row.item.code}
+                    />
                   ))}
                 </div>
               </div>
@@ -180,15 +251,35 @@ function SectionDrillDown({
   );
 }
 
-export function FormResponseSummary({
-  patient,
-  forms,
-  compact = false,
-  enableViewToggle = false,
-  viewMode: viewModeProp,
-  expandAllSections = false,
-  showAiPayloadToggle = false,
-}: FormResponseSummaryProps) {
+/** بج جمع‌شدهٔ پیش‌پذیرش: «ارسال‌شده · ۴۵ پاسخ · ۱۲ مورد خاص» */
+export function preadmitProgressBadge(opts: {
+  statusFa?: string;
+  answerCount: number;
+  specialCount: number;
+  flagCount?: number;
+}): string {
+  const status = opts.statusFa ?? "ارسال‌شده";
+  const parts = [status, `${toFaDigits(opts.answerCount)} پاسخ`];
+  if (opts.specialCount > 0) parts.push(`${toFaDigits(opts.specialCount)} مورد خاص`);
+  if ((opts.flagCount ?? 0) > 0) parts.push(`${toFaDigits(opts.flagCount!)} هشدار`);
+  return parts.join(" · ");
+}
+
+export const FormResponseSummary = forwardRef<FormResponseSummaryHandle, FormResponseSummaryProps>(
+  function FormResponseSummary(
+    {
+      patient,
+      forms,
+      compact = false,
+      enableViewToggle = false,
+      viewMode: viewModeProp,
+      expandAllSections = false,
+      showAiPayloadToggle = false,
+      chrome = "default",
+      defaultExpanded = false,
+    },
+    ref
+  ) {
   const response = submittedResponse(patient);
   const form = useMemo(() => resolveFormFromResponse(forms, response), [forms, response]);
 
@@ -197,6 +288,22 @@ export function FormResponseSummary({
   );
   const [showPayload, setShowPayload] = useState(false);
   const [openSectionId, setOpenSectionId] = useState<string | null>(null);
+  const [shellExpanded, setShellExpanded] = useState(defaultExpanded);
+  const [highlightItemCode, setHighlightItemCode] = useState<string | null>(null);
+  const collapsible = chrome === "embedded";
+
+  useImperativeHandle(ref, () => ({
+    focusItem: (sectionId: string, itemCode: string) => {
+      if (enableViewToggle) setMode("flags");
+      if (collapsible) setShellExpanded(true);
+      setOpenSectionId(sectionId);
+      setHighlightItemCode(itemCode);
+      window.setTimeout(() => {
+        scrollChartAnchor(`form-answer-${itemCode}`);
+        window.setTimeout(() => setHighlightItemCode(null), 1600);
+      }, 80);
+    },
+  }));
 
   const activeMode: FormSummaryViewMode = viewModeProp
     ? viewModeProp
@@ -211,6 +318,22 @@ export function FormResponseSummary({
     () => (form && response ? answersBySection(form, response, activeMode) : []),
     [form, response, activeMode]
   );
+  const statsBundles = useMemo(
+    () => (form && response ? answersBySection(form, response, "full") : []),
+    [form, response]
+  );
+  const specialBundles = useMemo(
+    () => (form && response ? answersBySection(form, response, "flags") : []),
+    [form, response]
+  );
+  const answerCount = useMemo(
+    () => statsBundles.reduce((n, b) => n + b.rows.length, 0),
+    [statsBundles]
+  );
+  const specialCount = useMemo(
+    () => specialBundles.reduce((n, b) => n + b.specialCount, 0),
+    [specialBundles]
+  );
   const expandAll = expandAllSections || (!enableViewToggle && activeMode === "full" && !compact);
   const payload = useMemo(() => (form && response ? buildAiPayload(form, response) : null), [form, response]);
 
@@ -220,21 +343,29 @@ export function FormResponseSummary({
 
   useEffect(() => {
     setOpenSectionId(null);
-  }, [patient.id, activeMode]);
+    setHighlightItemCode(null);
+  }, [patient.id]);
+
+  useEffect(() => {
+    if (collapsible) setShellExpanded(defaultExpanded);
+  }, [patient.id, collapsible, defaultExpanded]);
 
   useEffect(() => {
     if (expandAll) return;
+    if (collapsible && !shellExpanded) return;
     setOpenSectionId((prev) => {
       if (prev && bundles.some((b) => b.section.id === prev)) return prev;
       const firstFlagged = bundles.find((b) => b.flagCount > 0) ?? bundles[0];
       return firstFlagged?.section.id ?? null;
     });
-  }, [patient.id, activeMode, expandAll, bundles]);
+  }, [patient.id, activeMode, expandAll, bundles, collapsible, shellExpanded]);
 
-  if (!patient.intakeCompleted || !response || !form) {
+  if (!response || !form) {
     return (
       <div className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-[11px] text-amber-900">
-        پرسشنامه پیش‌پذیرش این مراجعه هنوز ثبت نهایی نشده است.
+        {patient.intakeCompleted
+          ? "خلاصه پرسشنامه پیش‌پذیرش در وضعیت تحلیل اولیه بوده و در پرونده نیست."
+          : "پرسشنامه پیش‌پذیرش این مراجعه هنوز ثبت نهایی نشده است."}
       </div>
     );
   }
@@ -244,40 +375,21 @@ export function FormResponseSummary({
     setOpenSectionId(sectionId);
   };
 
-  return (
+  const body = (
     <div className="space-y-3">
-      <div>
-        <h3 className="text-sm font-semibold text-slate-900">{form.title}</h3>
-        <p className="text-[10px] text-slate-500">
-          نسخه {toFaDigits(form.version)} · ثبت{" "}
-          {response.completedAt ? new Date(response.completedAt).toLocaleString("fa-IR") : "—"}
-          {activeMode === "full" ? " · فقط خواندنی" : ""}
-        </p>
-      </div>
+      {chrome !== "embedded" && (
+        <div>
+          <h3 className="text-sm font-semibold text-slate-900">{form.title}</h3>
+          <p className="text-[10px] text-slate-500">
+            نسخه {toFaDigits(form.version)} · ثبت{" "}
+            {response.completedAt ? new Date(response.completedAt).toLocaleString("fa-IR") : "—"}
+            {activeMode === "full" ? " · فقط خواندنی" : ""}
+          </p>
+        </div>
+      )}
 
       {enableViewToggle && (
-        <div className="inline-flex rounded-xl border border-slate-200 bg-slate-50 p-0.5 text-[11px]">
-          <button
-            type="button"
-            onClick={() => setMode("flags")}
-            className={`inline-flex items-center gap-1 rounded-lg px-3 py-1.5 font-semibold transition ${
-              activeMode === "flags" ? "bg-white text-teal-800 shadow-sm" : "text-slate-500 hover:text-slate-700"
-            }`}
-          >
-            <ListFilter className="h-3.5 w-3.5" />
-            اولویت بالینی
-          </button>
-          <button
-            type="button"
-            onClick={() => setMode("full")}
-            className={`inline-flex items-center gap-1 rounded-lg px-3 py-1.5 font-semibold transition ${
-              activeMode === "full" ? "bg-white text-teal-800 shadow-sm" : "text-slate-500 hover:text-slate-700"
-            }`}
-          >
-            <FileText className="h-3.5 w-3.5" />
-            پرسشنامه کامل
-          </button>
-        </div>
+        <FormSummaryViewToggle mode={activeMode} onChange={setMode} />
       )}
 
       {flags.length > 0 && (
@@ -316,12 +428,13 @@ export function FormResponseSummary({
         </p>
       )}
 
-      <SectionDrillDown
+      <FormSummarySectionList
         bundles={bundles}
         expandAll={expandAll}
         openSectionId={openSectionId}
         onOpenSection={setOpenSectionId}
         patient={patient}
+        highlightItemCode={highlightItemCode}
       />
 
       {showAiPayloadToggle && payload && (
@@ -345,7 +458,47 @@ export function FormResponseSummary({
       )}
     </div>
   );
-}
+
+  if (!collapsible) return body;
+
+  const badge = preadmitProgressBadge({
+    answerCount,
+    specialCount,
+    flagCount: flags.length,
+  });
+
+  return (
+    <div
+      id={CHART_ANCHOR.preadmit}
+      className="overflow-hidden rounded-lg border border-teal-200 bg-teal-50/40 text-[11px]"
+    >
+      <button
+        type="button"
+        onClick={() => setShellExpanded((v) => !v)}
+        className="flex w-full items-center justify-between gap-2 px-2.5 py-2 text-right hover:bg-teal-50/80"
+      >
+        <span className="inline-flex min-w-0 items-center gap-1.5 font-extrabold text-teal-950">
+          <ClipboardList className="h-3.5 w-3.5 shrink-0 text-teal-700" />
+          <span className="truncate">{form.title}</span>
+          <span className="shrink-0 text-[10px] font-semibold text-slate-500">
+            {formatFaPastDayLabel(response.completedAt ?? response.updatedAt)}
+          </span>
+        </span>
+        <span className="inline-flex shrink-0 items-center gap-1">
+          <span className="rounded-md bg-white px-1.5 py-0.5 text-[10px] font-bold text-slate-600">
+            {badge}
+          </span>
+          <ChevronDown
+            className={`h-3.5 w-3.5 text-slate-400 transition ${shellExpanded ? "rotate-180" : ""}`}
+          />
+        </span>
+      </button>
+      {shellExpanded ? (
+        <div className="border-t border-teal-100 bg-white/80 px-2.5 py-2">{body}</div>
+      ) : null}
+    </div>
+  );
+});
 
 export function formsOfSnapshot(snapshot: ClinicSnapshot): FormDefinition[] {
   return snapshot.forms ?? [];

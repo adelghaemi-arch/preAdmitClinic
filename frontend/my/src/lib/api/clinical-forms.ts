@@ -4,8 +4,9 @@
  Parent Dependencies: api/http, api/forms
  */
 
-import { apiFetch, ApiError } from "@/lib/api/http";
+import { apiFetch, ApiError, getApiBaseUrl, readApiToken } from "@/lib/api/http";
 import { mapApiFormStructure, mapMyFormResponseAnswers, type ApiFormStructure } from "@/lib/api/forms";
+import type { FormPackageFormDocument } from "@/lib/form-package-json";
 import type { FormAnswer, FormDefinition, FormPublishStatus, FormResponseStatus } from "@/types/clinic";
 
 const GUID_RE =
@@ -209,8 +210,48 @@ export async function upsertClinicalFormStructure(formId: string, form: FormDefi
   });
 }
 
-export async function publishClinicalForm(formId: string): Promise<void> {
-  await apiFetch(`/api/clinical-forms/definitions/${encodeURIComponent(formId)}/publish`, { method: "POST" });
+export async function publishClinicalForm(formId: string, setActive = true): Promise<void> {
+  const q = setActive ? "setActive=true" : "setActive=false";
+  await apiFetch(`/api/clinical-forms/definitions/${encodeURIComponent(formId)}/publish?${q}`, {
+    method: "POST",
+  });
+}
+
+export async function forkClinicalForm(formId: string): Promise<ClinicalFormSummaryApi> {
+  return apiFetch<ClinicalFormSummaryApi>(
+    `/api/clinical-forms/definitions/${encodeURIComponent(formId)}/fork`,
+    { method: "POST" }
+  );
+}
+
+export async function applyClinicalStructureFromJson(
+  formId: string,
+  document: FormPackageFormDocument
+): Promise<void> {
+  await apiFetch(`/api/clinical-forms/definitions/${encodeURIComponent(formId)}/structure-from-json`, {
+    method: "POST",
+    body: document,
+  });
+}
+
+export async function downloadClinicalFormPackageJson(clinicId: string): Promise<Blob> {
+  const base = getApiBaseUrl();
+  const token = readApiToken();
+  const res = await fetch(
+    `${base}/api/clinical-forms/package?clinicId=${encodeURIComponent(clinicId)}`,
+    { headers: token ? { Authorization: `Bearer ${token}` } : {} }
+  );
+  if (!res.ok) throw new Error(`خروجی بسته بالینی ناموفق (${res.status})`);
+  return res.blob();
+}
+
+export async function uploadClinicalFormPackageJson(clinicId: string, file: File): Promise<void> {
+  const text = await file.text();
+  const body = JSON.parse(text) as unknown;
+  await apiFetch(`/api/clinical-forms/package?clinicId=${encodeURIComponent(clinicId)}`, {
+    method: "POST",
+    body,
+  });
 }
 
 export async function ensureClinicalVisit(clinicId: string, patientId: string): Promise<ClinicalVisitApi> {

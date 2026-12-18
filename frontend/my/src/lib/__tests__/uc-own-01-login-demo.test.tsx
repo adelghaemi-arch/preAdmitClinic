@@ -51,9 +51,14 @@ describe("UC-OWN-01", () => {
       </MemoryRouter>,
     );
     const block = await screen.findByTestId("otp-demo-quick-login");
-    // پزشک نمونه = 09120000002 در auth.ts؛ نمایش باید ۰۹۱۲۰۰۰۰۰۰۲ باشد
+    // سارا تستی = 09120000002 در auth.ts؛ نمایش باید ۰۹۱۲۰۰۰۰۰۰۲ باشد
     expect(block.textContent).toContain("۰۹۱۲۰۰۰۰۰۰۲");
     expect(block.textContent).not.toContain("09120000002");
+    expect(block.textContent).toContain("سارا تستی");
+    expect(block.textContent).toContain("کامران تستی");
+    expect(block.textContent).toContain("نازنین تستی");
+    expect(block.textContent).toContain("نیما تستی");
+    expect(block.textContent).toContain("رضا تستی");
   });
 
   it("UC-OWN-01: hint نقش دمو فقط فارسی است", async () => {
@@ -65,7 +70,8 @@ describe("UC-OWN-01", () => {
     );
     const block = await screen.findByTestId("otp-demo-quick-login");
     expect(block.textContent).toContain("نقش ادمین کلینیک");
-    expect(block.textContent).toContain("نقش پزشک متخصص");
+    expect(block.textContent).toContain("پزشک · قلب");
+    expect(block.textContent).toContain("پزشک · زنان");
     expect(block.textContent).toContain("نقش ناظر سازمان");
     expect(block.textContent).not.toMatch(/\b(Admin|Specialist|Supervisor)\b/);
   });
