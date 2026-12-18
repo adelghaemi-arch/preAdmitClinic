@@ -46,3 +46,6 @@ backend-dev.log
 vite-dev.log
 *.pid
 
+
+# Standalone V2 build output
+/frontend/my/dist-v2/

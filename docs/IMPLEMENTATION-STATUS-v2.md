@@ -1,0 +1,46 @@
+# Master Design v2 implementation tracker
+
+Normative requirements remain exclusively in [MASTER-DESIGN-v2.md](MASTER-DESIGN-v2.md). This tracker describes implementation and evidence; it does not replace the source of truth.
+
+Branch: `feature/master-design-v2-rebuild`, based on `0ab8f02`. Initial deployment: **fresh empty SQL Server database only**. No legacy migrations, data conversion, automatic seeding, database dropping or existing DB access. Legacy source remains for audit/reuse and the legacy host is disabled by default.
+
+## Implemented increment and release gates
+
+| Stage | Scope | Status / remaining acceptance gate |
+|---|---|---|
+| M0-A | Architecture and test gate | Local validation script; full CI/security/deployment acceptance pending |
+| M0-B | New fresh schema | SQL generation validated offline, 66 tables; actual SQL Server installation, integrity and concurrency integration tests pending. Schema not approved for production. |
+| M1-A | Identity and scoped access | Person/Account/HealthRecord, membership, episode, import per row, scoped session checks, fallback physician implemented in initial services. OTP/session issuance, account provisioning, role/work allocation, identity review and merge, grant consent and revocation UI and integration tests remain. |
+| M1-B | Clinical forms and observations | Observation create/correction append versions; concept and form version data model present. Full form draft/sync, clinical compatibility and review, publication, read history and report management remain. |
+| M2-A | Attendance, appointment, workflow | Active process start, atomic active-slot constraints, attempt state domain rules. Appointment and attendance services, queue/station routing, workflow transitions, dependency handling, atomic destination transfer, service additions and notifications remain. |
+| M2-B/C | External integrations, results, reporting | Structural tables only. Connectors, namespace/link validation, raw retention, mapping, reconciliation, expected result and immutable issue/publication/late-result use cases remain. |
+| M3 | Follow-up, projections, worker, monitoring | Audit, receipt and outbox written transactionally for implemented commands; persistent follow-up schema. Independent worker/retries/dead letter, read DB, Redis, dashboards, notifications, control plane, observability and follow-up services remain. |
+| M4 | Deployment, restoration, rollout | Not implemented. No DB has been provisioned and no production acceptance claimed. |
+| UI | Separate RTL pilot | Actual V2 session check, record lookup, Excel membership import using typed API. Main legacy UI remains archival and should not be deployed against V2. All clinical/operational role workspaces and login require completion. |
+
+## Offline evidence
+
+- `backend/Nabz.slnx`: compiled. Unchanged legacy test source may emit warnings.
+- V2 xUnit assertion suite: 10 offline facts pass using executable fallback runner; standard VSTest could not connect to testhost in this environment. No SQL or HTTP integration test executed.
+- `backend/schema/v2-initial.sql`: generated from EF model using the offline generator. No database connection opened.
+- V2 isolated frontend TypeScript check passed; full legacy frontend TypeScript check has existing errors. V2 standalone production build passed using Vite runner config loader; output utility styles checked. No browser end-to-end validation.
+- Actual authentication, clinical security, SQL race conditions, UI end-to-end, latency and external adapters are not certified by these tests.
+
+## Handoff
+
+- Build the backend with `dotnet build backend/Nabz.slnx`. To run only offline foundation facts `dotnet run --project backend/tests/Nabz.V2.Tests`. Use standard `dotnet test backend/tests/Nabz.V2.Tests` in CI where testhost is available.
+- Generate initial DDL offline: `dotnet run --project backend/src/Nabz.V2.Schema --no-build`. The output is a create-only script, not a migration. Compare against checked-in snapshot.
+- Before any future SQL installation, operator must verify the explicitly supplied database is empty, test DDL on a disposable empty DB, verify constraints, configure an application principal without schema-modification permission and separately establish required reference data. Do not execute SQL against legacy DB. The script does not check the target DB by itself.
+- V2 host requires an explicitly set `ConnectionStrings__PreAdmitV2`; no connection fallback and no startup DB operations. It is not ready to serve real patients: bootstrap and token issuance are incomplete.
+- Frontend pilot: from `frontend/my`, `npm run typecheck:v2` and `npm run build:v2`; deploy only isolated output `dist-v2` behind same-origin API routing to V2. Pilot uses manually supplied **valid V2 session token** in memory, never test bypass or persistent browser storage. No claim that normal login or deployment works yet.
+
+## Next dependency order
+
+1. SQL integration harness with disposable blank database; resolve data integrity and race-condition tests.
+2. Secure identity bootstrap, OTP/session lifecycle, scoped assignments, consent, duplicates admin and member/episode selection.
+3. Full form/observation histories, draft-safe synchronization; role-specific clinical UI.
+4. Appointments, internal admission, station/attempt workflow and handoffs; integration adapters and mapping.
+5. Result reconciliation, review, immutable report issue/publication, late results and follow-up.
+6. Projection Worker, read DB, Redis, dashboards, notifications, backup/restore and controlled release acceptance against every requirement ID in the design.
+
+Do not mark a decision complete based on a table, DTO, prototype, or offline assertion alone.

@@ -1,0 +1,7 @@
+/* File: frontend/my/src/features/v2/v2.css | Description: Local RTL layout tokens, no remote assets | Parent Dependencies: Tailwind */
+@import "tailwindcss" source(none);
+@source "./V2WorkspacePage.tsx";
+@theme { --font-sans: Tahoma, system-ui, sans-serif; }
+html { direction: rtl; font-family: var(--font-sans); }
+body { margin: 0; background: #f8fafc; }
+button:enabled { cursor: pointer; }

@@ -1,3 +1,4 @@
+> **V2 rebuild branch — not a production release.** The active design is [MASTER-DESIGN-v2](docs/MASTER-DESIGN-v2.md). See [implementation status and gates](docs/IMPLEMENTATION-STATUS-v2.md). V2 uses a separately supplied new, empty DB; do not run the legacy API, migrations or seed against it. Legacy instructions below are retained for historical reference.
 # نفس
 
 پیش‌پذیرش، جریان کلینیک و همراهی سلامتجو روی معماری modular monolith: فرانت React + API ماژولار Nabz و پایگاه‌داده SQL Server.
