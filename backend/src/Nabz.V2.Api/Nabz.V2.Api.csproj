@@ -1,0 +1,7 @@
+﻿<Project Sdk="Microsoft.NET.Sdk.Web">
+  <PropertyGroup><TargetFramework>net10.0</TargetFramework><ImplicitUsings>enable</ImplicitUsings><Nullable>enable</Nullable></PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../Nabz.Infrastructure/Nabz.Infrastructure.csproj" />
+    <ProjectReference Include="../Nabz.Database.EF.Sql/Nabz.Database.EF.Sql.csproj" />
+  </ItemGroup>
+</Project>

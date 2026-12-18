@@ -21,6 +21,8 @@ using Nabz.Infrastructure;
 using Nabz.Infrastructure.Jobs;
 
 var builder = WebApplication.CreateBuilder(args);
+if (!builder.Configuration.GetValue<bool>("LegacyRuntimeEnabled"))
+    throw new InvalidOperationException("Legacy host disabled. Use Nabz.V2.Api; never connect the legacy host to the V2 database.");
 
 // Production: FixedOtp ممنوع — وگرنه SMS قطع و کد نمایشی ثابت گمراه‌کننده می‌شود
 AuthProductionGuards.EnsureFixedOtpAllowed(
@@ -98,13 +100,7 @@ builder.Services.AddHangfireServer(o =>
 
 var app = builder.Build();
 
-using (var scope = app.Services.CreateScope())
-{
-    var db = scope.ServiceProvider.GetRequiredService<NabzDbContext>();
-    await db.Database.MigrateAsync();
-    var seeder = scope.ServiceProvider.GetRequiredService<IAppDataSeeder>();
-    await seeder.SeedAsync();
-}
+// Legacy automatic migrations and seed deliberately removed.
 
 if (app.Environment.IsDevelopment())
 {
