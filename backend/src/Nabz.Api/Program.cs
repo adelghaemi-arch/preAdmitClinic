@@ -113,11 +113,13 @@ if (app.Environment.IsDevelopment())
 }
 
 // catch-up بی‌صدا هر ۵ دقیقه — جدول خالی/کهنه بعد از migration
-RecurringJob.AddOrUpdate<ChartReadModelJobs>(
+// API سرویس‌محور (DI) چون JobStorage.Current قبل از راه‌اندازی Storage پر نمی‌شود
+var recurringJobs = app.Services.GetRequiredService<IRecurringJobManager>();
+recurringJobs.AddOrUpdate<ChartReadModelJobs>(
     "chart-read-model-catchup",
     j => j.CatchUpAsync(CancellationToken.None),
     "*/5 * * * *");
-RecurringJob.AddOrUpdate<ChartReadModelJobs>(
+recurringJobs.AddOrUpdate<ChartReadModelJobs>(
     "clinical-summary-read-model-catchup",
     j => j.CatchUpClinicalSummariesAsync(CancellationToken.None),
     "*/5 * * * *");
