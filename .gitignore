@@ -34,4 +34,8 @@ server/docker-compose.yml
 
 # local DB dumps
 _tmp/
+# آرتیفکت بیلد و لاگ‌های تست — به‌صورت خودکار تولید می‌شوند و نباید track شوند
+*.tsbuildinfo
+_tsc_out.txt
+server/test-reports/*.log
 
