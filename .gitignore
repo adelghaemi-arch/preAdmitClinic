@@ -39,3 +39,10 @@ _tmp/
 _tsc_out.txt
 server/test-reports/*.log
 
+# لاگ‌های اجرای dev (backend / vite) — در ریشه و پوشه‌های پروژه تولید می‌شوند
+*.out.log
+*.err.log
+backend-dev.log
+vite-dev.log
+*.pid
+
