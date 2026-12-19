@@ -25,6 +25,7 @@ builder.Services.AddSingleton(new AuthenticationCrypto(builder.Configuration["V2
 builder.Services.AddSingleton<IOtpDelivery>(_ => new OtpRelayDelivery(builder.Configuration["V2Auth:RelayUrl"], builder.Configuration["V2Auth:RelayBearer"]));
 builder.Services.AddScoped<Nabz.Application.V2.IAuthenticationService, Nabz.Infrastructure.V2.AuthenticationService>();
 builder.Services.AddScoped<IIdentityCareService, IdentityCareService>();
+builder.Services.AddScoped<IRecordSelectionService, RecordSelectionService>();
 builder.Services.AddScoped<IWorkflowService, WorkflowService>();
 builder.Services.AddScoped<IClinicalRecordService, ClinicalRecordService>();
 builder.Services.AddScoped<CommandExecution>();

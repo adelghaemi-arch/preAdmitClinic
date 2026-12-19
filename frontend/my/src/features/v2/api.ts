@@ -5,6 +5,8 @@
 */
 export type Role = "ProductAdmin" | "HospitalAdmin" | "Clinician" | "Reception" | "UnitOperator" | "Supervisor" | "Owner" | "Companion";
 export type RecordScope = "Profile" | "Appointment" | "Form" | "Journey" | "Result" | "Report" | "FollowUp" | "File";
+export type SelectableRecord = { recordId: string; isSelf: boolean; canViewProfile: boolean; firstName: string | null; lastName: string | null };
+export type SelectableRecordPage = { items: SelectableRecord[]; page: number; hasNext: boolean };
 export type LoginMode = "Password" | "Activation";
 export type LoginChallenge = { challengeId: string; expiresAt: string };
 export type IssuedSession = { token: string; expiresAt: string };
@@ -47,6 +49,10 @@ export const v2Api = {
     request<CommandResult<CompanionConsent>>(token, "/companion-consents", signal, { commandId: crypto.randomUUID(), recordId, companionAccountId, scopes: scopes.join(", "), validUntil }),
   revokeCompanion: (token: string, recordId: string, companionAccountId: string, signal: AbortSignal) =>
     request<CommandResult<CompanionConsent>>(token, "/companion-consents/revoke", signal, { commandId: crypto.randomUUID(), recordId, companionAccountId }),
+  subjects: (token: string, page: number, signal: AbortSignal) =>
+    request<SelectableRecordPage>(token, "/session/subjects?page=" + encodeURIComponent(page) + "&pageSize=25", signal),
+  selectSubject: (token: string, recordId: string, signal: AbortSignal) =>
+    request<SelectableRecord>(token, "/session/subjects/" + encodeURIComponent(recordId), signal),
   session: (token: string, signal: AbortSignal) => request<{roles: Role[]}>(token, "/session", signal),
   record: (token: string, id: string, signal: AbortSignal) => request<RecordSummary>(token, "/records/" + encodeURIComponent(id), signal),
   importMembers: (token: string, contractId: string, rows: ImportRow[], signal: AbortSignal) =>

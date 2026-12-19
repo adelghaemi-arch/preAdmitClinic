@@ -67,14 +67,14 @@ export function AccountAccessPanel({token, roles, selectedRecordId, onUnauthoriz
         event.preventDefault(); setActivationCode("");
         void run(async signal => {
           const invite = await v2Api.inviteAccount(token, accountId.trim(), verification.trim(), signal);
-          setActivationCode(invite.activationCode ?? ""); setVerification(""); setVerified(false);
+          if (!signal.aborted) { setActivationCode(invite.activationCode ?? ""); setVerification(""); setVerified(false); }
           return invite.activationCode ? "دعوت صادر شد. کد را فقط از مسیر امن به شخص احرازشده تحویل دهید." : "دعوت قبلاً صادر شده است؛ کد دوباره نمایش داده نمی‌شود.";
         });
       }}>
         <h3 className="font-bold">دعوت اختصاصی فرد</h3>
-        <label className="block text-sm">شناسه عمومی حساب<input dir="ltr" value={accountId} onChange={e => {setAccountId(e.target.value); setActivationCode("");}} className={styles} required pattern="[0-9a-fA-F-]{36}"/></label>
-        <label className="block text-sm">شماره مرجع احراز هویت (بدون اطلاعات شخصی)<input dir="ltr" value={verification} onChange={e => setVerification(e.target.value)} className={styles} required pattern="[A-Za-z0-9_-]{6,80}"/></label>
-        <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={verified} onChange={e => setVerified(e.target.checked)} required/> هویت فرد را مستقل از شماره موبایل بررسی کرده‌ام.</label>
+        <label className="block text-sm">شناسه عمومی حساب<input dir="ltr" value={accountId} disabled={busy} onChange={e => {setAccountId(e.target.value); setActivationCode("");}} className={styles} required pattern="[0-9a-fA-F-]{36}"/></label>
+        <label className="block text-sm">شماره مرجع احراز هویت (بدون اطلاعات شخصی)<input dir="ltr" value={verification} disabled={busy} onChange={e => setVerification(e.target.value)} className={styles} required pattern="[A-Za-z0-9_-]{6,80}"/></label>
+        <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={verified} disabled={busy} onChange={e => setVerified(e.target.checked)} required/> هویت فرد را مستقل از شماره موبایل بررسی کرده‌ام.</label>
         <button className={primary} disabled={busy || !verified}>صدور دعوت</button>
         {activationCode && <div className="space-y-2 rounded-lg border border-amber-300 bg-amber-50 p-3">
           <p className="text-xs">کد فقط در همین مرحله نمایش داده می‌شود. در پیامک مشترک ارسال نکنید.</p>

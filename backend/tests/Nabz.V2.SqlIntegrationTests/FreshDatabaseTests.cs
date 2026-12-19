@@ -97,6 +97,13 @@ public sealed class FreshDatabaseTests
         Assert.False(await access.CanAccessRecordAsync(companionActor, record.Id, RecordScope.Appointment, default));
         Assert.True(await access.CanAccessRecordAsync(physicianActor, record.Id, RecordScope.Clinical, default));
 
+        var selection = new RecordSelectionService(new V2RecordSelectionRepository(db), TimeProvider.System);
+        var ownSelection = await selection.ListAsync(owner, 1, 25, default);
+        Assert.Single(ownSelection.Items);
+        Assert.Equal(record.PublicId, ownSelection.Items[0].RecordId);
+        Assert.True(ownSelection.Items[0].CanViewProfile);
+        Assert.Empty((await selection.ListAsync(companionActor, 1, 25, default)).Items);
+        Assert.Empty((await selection.ListAsync(physicianActor, 1, 25, default)).Items);
         var consentId = Guid.NewGuid();
         var grant = new GrantCompanionCommand(consentId, record.PublicId, companionAccount.PublicId, RecordScope.Appointment, now.AddMinutes(30));
         var firstGrant = await administration.GrantAsync(owner, grant, default);
@@ -104,11 +111,20 @@ public sealed class FreshDatabaseTests
         Assert.False(firstGrant.IsReplay);
         Assert.True(replay.IsReplay);
         Assert.True(await access.CanAccessRecordAsync(companionActor, record.Id, RecordScope.Appointment, default));
+        var consentSelection = await selection.ListAsync(companionActor, 1, 25, default);
+        Assert.Single(consentSelection.Items);
+        Assert.Equal(record.PublicId, consentSelection.Items[0].RecordId);
+        Assert.False(consentSelection.Items[0].CanViewProfile);
+        Assert.Null(consentSelection.Items[0].FirstName);
+        Assert.Null(consentSelection.Items[0].LastName);
+        Assert.False((await selection.SelectAsync(companionActor, record.PublicId, default)).CanViewProfile);
         Assert.False(await access.CanAccessRecordAsync(companionActor, record.Id, RecordScope.Clinical, default));
         Assert.Equal(1, await db.Set<RecordGrant>().CountAsync(r => r.HealthRecordId == record.Id && r.State == GrantState.Active));
         await administration.RevokeAsync(owner, new(Guid.NewGuid(), record.PublicId, companionAccount.PublicId), default);
         Assert.False(await access.CanAccessRecordAsync(companionActor, record.Id, RecordScope.Appointment, default));
         Assert.Equal(1, await db.Set<RecordGrant>().CountAsync(r => r.HealthRecordId == record.Id && r.State == GrantState.Revoked));
+        await Assert.ThrowsAsync<AccessDeniedException>(() => selection.SelectAsync(companionActor, record.PublicId, default));
+        Assert.Empty((await selection.ListAsync(companionActor, 1, 25, default)).Items);
 
         // دو درخواست مستقل با دو context و transaction، جایگاه فعال مشترک را رقابت می‌کنند.
         var gate = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);

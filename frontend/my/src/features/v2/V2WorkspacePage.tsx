@@ -5,9 +5,10 @@
 */
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { ClipboardList, FileSpreadsheet, LogOut, Search, ShieldCheck } from "lucide-react";
-import { v2Api, V2ApiError, type ImportResult, type ImportRow, type RecordSummary, type Role } from "./api";
+import { v2Api, V2ApiError, type ImportResult, type ImportRow, type RecordSummary, type Role, type SelectableRecord } from "./api";
 import { readRoster } from "./roster";
 import { LoginPanel } from "./LoginPanel";
+import { SubjectPicker } from "./SubjectPicker";
 import { AccountAccessPanel } from "./AccountAccessPanel";
 
 const input = "w-full rounded-xl border border-slate-300 bg-white px-3 py-2.5 text-sm focus:outline-2 focus:outline-emerald-600";
@@ -29,6 +30,7 @@ export function V2WorkspacePage() {
   const [roles, setRoles] = useState<Role[] | null>(null);
   const [recordId, setRecordId] = useState("");
   const [record, setRecord] = useState<RecordSummary | null>(null);
+  const [selectedSubject, setSelectedSubject] = useState<SelectableRecord | null>(null);
   const [contractId, setContractId] = useState("");
   const [rows, setRows] = useState<ImportRow[]>([]);
   const [results, setResults] = useState<ImportResult[]>([]);
@@ -38,7 +40,7 @@ export function V2WorkspacePage() {
   useEffect(() => () => active.current?.abort(), []);
   function clear() {
     active.current?.abort(); active.current = null;
-    setToken(""); setRoles(null); setRecord(null); setRecordId(""); setContractId("");
+    setToken(""); setRoles(null); setRecord(null); setSelectedSubject(null); setRecordId(""); setContractId("");
     setResults([]); setRows([]); setError(""); setBusy(false);
   }
   async function run<T>(task: (signal: AbortSignal) => Promise<T>, apply: (data: T) => void) {
@@ -59,8 +61,17 @@ export function V2WorkspacePage() {
     finally { if (active.current === controller) { clear(); if (warning) setError(warning); } }
   }
   function search(event: FormEvent) {
-    event.preventDefault(); setRecord(null);
+    event.preventDefault(); setRecord(null); setSelectedSubject(null);
     void run(signal => v2Api.record(token, recordId.trim(), signal), setRecord);
+  }
+  function clearSelection() {
+    active.current?.abort(); active.current = null; setBusy(false);
+    setSelectedSubject(null); setRecord(null); setRecordId(""); setError("");
+  }
+  function selectSubject(subject: SelectableRecord) {
+    clearSelection();
+    setSelectedSubject(subject); setRecordId(subject.recordId);
+    if (subject.canViewProfile) void run(signal => v2Api.record(token, subject.recordId, signal), setRecord);
   }
   function importMembers(event: FormEvent) {
     event.preventDefault(); setResults([]);
@@ -76,11 +87,13 @@ export function V2WorkspacePage() {
     <div className="mx-auto max-w-6xl space-y-4 p-5">
       {error && <div role="alert" className="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-800">{error}</div>}
       {!roles ? <LoginPanel onLogin={(issuedToken, issuedRoles) => { setToken(issuedToken); setRoles(issuedRoles); setError(""); }} /> : <div className="grid gap-4 lg:grid-cols-2">
-        <section className={card}>
+        {(roles.includes("Owner") || roles.includes("Companion")) && <SubjectPicker token={token} onSelect={selectSubject} onClear={clearSelection} onUnauthorized={clear}/>}
+        {(roles.includes("Clinician") || selectedSubject !== null || record !== null) && <section className={card}>
           <div className="mb-5 flex items-center gap-2"><ClipboardList className="text-emerald-700"/><h2 className="text-lg font-bold">پرونده سلامت</h2></div>
-          <form onSubmit={search} className="space-y-3"><label className="block text-sm">شناسه عمومی پرونده<input dir="ltr" className={input + " mt-2"} value={recordId} onChange={e => setRecordId(e.target.value)} required pattern="[0-9a-fA-F-]{36}"/></label><button className={button} disabled={busy}><Search size={16}/> مشاهده پرونده</button></form>
+          {roles.includes("Clinician") && <form onSubmit={search} className="space-y-3"><label className="block text-sm">شناسه عمومی پرونده<input dir="ltr" className={input + " mt-2"} value={recordId} onChange={e => setRecordId(e.target.value)} required pattern="[0-9a-fA-F-]{36}"/></label><button className={button} disabled={busy}><Search size={16}/> مشاهده پرونده</button></form>}
+          {selectedSubject && !selectedSubject.canViewProfile && <p className="text-sm text-slate-600">پرونده همراه انتخاب شد. مشاهده اطلاعات هویتی آن مجاز نیست.</p>}
           {record && <div className="mt-4 rounded-xl border border-slate-200 bg-slate-50 p-4"><p className="font-bold">{record.firstName} {record.lastName}</p><p className="mt-2 text-xs text-slate-600">شناسه پرونده</p><p className="break-all text-sm" dir="ltr">{record.recordId}</p></div>}
-        </section>
+        </section>}
         {roles.includes("HospitalAdmin") && <section className={card}>
           <div className="mb-5 flex items-center gap-2"><FileSpreadsheet className="text-emerald-700"/><h2 className="text-lg font-bold">ورود گروهی اعضای قرارداد</h2></div>
           <form onSubmit={importMembers} className="space-y-3">
@@ -93,7 +106,7 @@ export function V2WorkspacePage() {
           {results.length > 0 && <div className="mt-4 max-h-80 overflow-auto"><table className="w-full text-right text-sm"><thead className="sticky top-0 bg-slate-100"><tr><th className="p-2">ردیف</th><th className="p-2">وضعیت</th><th className="p-2">کد نتیجه</th></tr></thead><tbody>{results.map(result => <tr key={result.row} className="border-b border-slate-100"><td className="p-2">{result.row}</td><td className="p-2">{status[result.status]}</td><td className="p-2 text-xs">{result.code ?? "—"}</td></tr>)}</tbody></table></div>}
         </section>}
       </div>}
-      {roles && <AccountAccessPanel token={token} roles={roles} selectedRecordId={record?.recordId ?? null} onUnauthorized={clear} />}
+      {roles && <AccountAccessPanel token={token} roles={roles} selectedRecordId={selectedSubject?.isSelf ? selectedSubject.recordId : null} onUnauthorized={clear} />}
       {busy && <p role="status" className="text-sm text-slate-500">در حال پردازش…</p>}
     </div>
   </main>;
