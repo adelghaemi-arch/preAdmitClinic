@@ -23,6 +23,10 @@ const scopesAllowed: { scope: RecordScope; label: string }[] = [
 export function AccountAccessPanel({token, roles, selectedRecordId, onUnauthorized}: {token: string; roles: Role[]; selectedRecordId: string | null; onUnauthorized: () => void}) {
   const [personId, setPersonId] = useState("");
   const [role, setRole] = useState<Role>("Owner");
+  const [accountId, setAccountId] = useState("");
+  const [verification, setVerification] = useState("");
+  const [verified, setVerified] = useState(false);
+  const [activationCode, setActivationCode] = useState("");
   const [companionId, setCompanionId] = useState("");
   const [scopes, setScopes] = useState<RecordScope[]>(["Appointment"]);
   const [validUntil, setValidUntil] = useState("");
@@ -31,7 +35,7 @@ export function AccountAccessPanel({token, roles, selectedRecordId, onUnauthoriz
   const [busy, setBusy] = useState(false);
   const controller = useRef<AbortController | null>(null);
   useEffect(() => () => controller.current?.abort(), []);
-  useEffect(() => { controller.current?.abort(); controller.current = null; setBusy(false); setStatus(""); setError(""); setCompanionId(""); setScopes(["Appointment"]); setValidUntil(""); }, [selectedRecordId]);
+  useEffect(() => { controller.current?.abort(); controller.current = null; setBusy(false); setStatus(""); setError(""); setActivationCode(""); setCompanionId(""); setScopes(["Appointment"]); setValidUntil(""); }, [selectedRecordId]);
 
   async function run(task: (signal: AbortSignal) => Promise<string>) {
     controller.current?.abort();
@@ -52,12 +56,31 @@ export function AccountAccessPanel({token, roles, selectedRecordId, onUnauthoriz
       <h2 className="mb-4 text-lg font-bold">ایجاد حساب فرد موجود</h2>
       <form className="space-y-3" onSubmit={(event: FormEvent) => { event.preventDefault(); void run(async signal => {
         const response = await v2Api.provisionAccount(token, personId.trim(), role, signal);
-        setPersonId("");
+        setPersonId(""); setAccountId(response.value.accountId);
         return "حساب ایجاد شد: " + response.value.accountId + " (احراز هویت فرد جداگانه انجام می‌شود)";
       }); }}>
         <label className="block text-sm">شناسه عمومی فرد<input dir="ltr" value={personId} onChange={e => setPersonId(e.target.value)} className={styles} required pattern="[0-9a-fA-F-]{36}"/></label>
         <label className="block text-sm">نقش اولیه<select className={styles} value={role} onChange={e => setRole(e.target.value as Role)}>{rolesAllowed.map(item => <option key={item.role} value={item.role}>{item.label}</option>)}</select></label>
         <button className={primary} disabled={busy}>ایجاد حساب</button>
+      </form>
+      <form className="mt-6 space-y-3 border-t border-slate-200 pt-5" onSubmit={event => {
+        event.preventDefault(); setActivationCode("");
+        void run(async signal => {
+          const invite = await v2Api.inviteAccount(token, accountId.trim(), verification.trim(), signal);
+          setActivationCode(invite.activationCode ?? ""); setVerification(""); setVerified(false);
+          return invite.activationCode ? "دعوت صادر شد. کد را فقط از مسیر امن به شخص احرازشده تحویل دهید." : "دعوت قبلاً صادر شده است؛ کد دوباره نمایش داده نمی‌شود.";
+        });
+      }}>
+        <h3 className="font-bold">دعوت اختصاصی فرد</h3>
+        <label className="block text-sm">شناسه عمومی حساب<input dir="ltr" value={accountId} onChange={e => {setAccountId(e.target.value); setActivationCode("");}} className={styles} required pattern="[0-9a-fA-F-]{36}"/></label>
+        <label className="block text-sm">شماره مرجع احراز هویت (بدون اطلاعات شخصی)<input dir="ltr" value={verification} onChange={e => setVerification(e.target.value)} className={styles} required pattern="[A-Za-z0-9_-]{6,80}"/></label>
+        <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={verified} onChange={e => setVerified(e.target.checked)} required/> هویت فرد را مستقل از شماره موبایل بررسی کرده‌ام.</label>
+        <button className={primary} disabled={busy || !verified}>صدور دعوت</button>
+        {activationCode && <div className="space-y-2 rounded-lg border border-amber-300 bg-amber-50 p-3">
+          <p className="text-xs">کد فقط در همین مرحله نمایش داده می‌شود. در پیامک مشترک ارسال نکنید.</p>
+          <p dir="ltr" className="break-all font-mono text-sm select-all">{activationCode}</p>
+          <button type="button" className="text-sm underline" onClick={() => setActivationCode("")}>پنهان کردن کد</button>
+        </div>}
       </form>
     </section>}
     {roles.includes("Owner") && <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">

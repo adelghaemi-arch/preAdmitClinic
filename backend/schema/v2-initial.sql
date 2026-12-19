@@ -284,6 +284,24 @@ CREATE TABLE [v2].[FormItem] (
 GO
 
 
+CREATE TABLE [v2].[AccountCredential] (
+    [Id] bigint NOT NULL IDENTITY,
+    [AccountId] bigint NOT NULL,
+    [PasswordSalt] nvarchar(32) NULL,
+    [PasswordHash] nvarchar(64) NULL,
+    [ActivationHash] nvarchar(64) NULL,
+    [ActivationExpiresAt] datetimeoffset NULL,
+    [Generation] int NOT NULL,
+    [FailedAttempts] int NOT NULL,
+    [LockedUntil] datetimeoffset NULL,
+    [Version] rowversion NOT NULL,
+    [CreatedAt] datetimeoffset NOT NULL,
+    CONSTRAINT [PK_AccountCredential] PRIMARY KEY ([Id]),
+    CONSTRAINT [FK_AccountCredential_Account_AccountId] FOREIGN KEY ([AccountId]) REFERENCES [v2].[Account] ([Id]) ON DELETE NO ACTION
+);
+GO
+
+
 CREATE TABLE [v2].[CommandReceipt] (
     [Id] bigint NOT NULL IDENTITY,
     [CommandId] uniqueidentifier NOT NULL,
@@ -340,6 +358,26 @@ CREATE TABLE [v2].[HospitalProfile] (
     [CreatedAt] datetimeoffset NOT NULL,
     CONSTRAINT [PK_HospitalProfile] PRIMARY KEY ([Id]),
     CONSTRAINT [FK_HospitalProfile_Account_FallbackPhysicianAccountId] FOREIGN KEY ([FallbackPhysicianAccountId]) REFERENCES [v2].[Account] ([Id]) ON DELETE NO ACTION
+);
+GO
+
+
+CREATE TABLE [v2].[LoginChallenge] (
+    [Id] bigint NOT NULL IDENTITY,
+    [PublicId] uniqueidentifier NOT NULL,
+    [AccountId] bigint NOT NULL,
+    [CredentialGeneration] int NOT NULL,
+    [IsActivation] bit NOT NULL,
+    [CodeHash] nvarchar(64) NOT NULL,
+    [MobileHash] nvarchar(64) NOT NULL,
+    [ExpiresAt] datetimeoffset NOT NULL,
+    [DeliveredAt] datetimeoffset NULL,
+    [ConsumedAt] datetimeoffset NULL,
+    [FailedAttempts] int NOT NULL,
+    [Version] rowversion NOT NULL,
+    [CreatedAt] datetimeoffset NOT NULL,
+    CONSTRAINT [PK_LoginChallenge] PRIMARY KEY ([Id]),
+    CONSTRAINT [FK_LoginChallenge_Account_AccountId] FOREIGN KEY ([AccountId]) REFERENCES [v2].[Account] ([Id]) ON DELETE NO ACTION
 );
 GO
 
@@ -965,6 +1003,10 @@ CREATE UNIQUE INDEX [IX_Account_PublicId] ON [v2].[Account] ([PublicId]);
 GO
 
 
+CREATE UNIQUE INDEX [IX_AccountCredential_AccountId] ON [v2].[AccountCredential] ([AccountId]);
+GO
+
+
 CREATE INDEX [IX_Appointment_EpisodeId_ScheduledAt] ON [v2].[Appointment] ([EpisodeId], [ScheduledAt]);
 GO
 
@@ -1258,6 +1300,14 @@ GO
 
 
 CREATE INDEX [IX_Location_ParentId] ON [v2].[Location] ([ParentId]);
+GO
+
+
+CREATE INDEX [IX_LoginChallenge_AccountId_CreatedAt] ON [v2].[LoginChallenge] ([AccountId], [CreatedAt]);
+GO
+
+
+CREATE UNIQUE INDEX [IX_LoginChallenge_PublicId] ON [v2].[LoginChallenge] ([PublicId]);
 GO
 
 

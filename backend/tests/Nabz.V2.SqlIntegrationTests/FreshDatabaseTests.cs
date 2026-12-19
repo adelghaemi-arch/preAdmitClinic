@@ -29,9 +29,9 @@ public sealed class FreshDatabaseTests
         var now = DateTimeOffset.UtcNow;
 
         // همه اشخاص ساختگی‌اند و تنها در کانتینر SQL موقت آزمون ساخته می‌شوند.
-        var person = new Person { NationalId = "0000000001", FirstName = "Fixture", LastName = "Owner", Mobile = "09000000001" };
-        var companion = new Person { NationalId = "0000000002", FirstName = "Fixture", LastName = "Companion", Mobile = person.Mobile };
-        var physician = new Person { NationalId = "0000000003", FirstName = "Fixture", LastName = "Physician", Mobile = "09000000003" };
+        var person = new Person { NationalId = "1234567891", FirstName = "Fixture", LastName = "Owner", Mobile = "09000000001" };
+        var companion = new Person { NationalId = "1234567881", FirstName = "Fixture", LastName = "Companion", Mobile = person.Mobile };
+        var physician = new Person { NationalId = "1234567873", FirstName = "Fixture", LastName = "Physician", Mobile = "09000000003" };
         db.AddRange(person, companion, physician);
         await db.SaveChangesAsync();
 
@@ -125,6 +125,90 @@ public sealed class FreshDatabaseTests
         await administration.LogoutAsync(owner, fixtureToken, default);
         Assert.Null(await access.ResolveSessionAsync(fixtureToken, default));
         Assert.Equal(1, await db.Set<AuditEvent>().CountAsync(x => x.Action == "session_revoked"));
+
+        // هم‌زمانی موبایل مشترک حتی با داشتن دعوت و OTP شخص دیگر مجوز ورود به آن حساب نیست.
+        var administratorPerson = new Person { NationalId = "1234567865", FirstName = "Fixture", LastName = "Admin", Mobile = "09000000004" };
+        db.Add(administratorPerson); await db.SaveChangesAsync();
+        var administratorAccount = new Account { PersonId = administratorPerson.Id };
+        db.Add(administratorAccount); await db.SaveChangesAsync();
+        db.Add(new RoleAssignment { AccountId = administratorAccount.Id, Role = Role.HospitalAdmin });
+        await db.SaveChangesAsync();
+        var administrator = new Actor(administratorAccount.Id, administratorPerson.Id, new HashSet<Role> { Role.HospitalAdmin });
+        var testClock = new FixtureClock(now);
+        var sms = new FixtureOtpDelivery();
+        var auth = new AuthenticationService(new V2AuthenticationRepository(db), new V2AccountAccessRepository(db),
+            repository, repository, new CommandExecution(repository, repository), testClock,
+            new AuthenticationCrypto(Convert.ToBase64String(RandomNumberGenerator.GetBytes(32))), sms);
+        var invitationCommand = new InviteAccountCommand(Guid.NewGuid(), ownerAccount.PublicId, "FIXTURE-VERIFY-1");
+        await Assert.ThrowsAsync<AccessDeniedException>(() => auth.InviteAsync(owner, invitationCommand, default));
+        var invitation = await auth.InviteAsync(administrator, invitationCommand, default);
+        Assert.NotNull(invitation.ActivationCode);
+        var inviteReplay = await auth.InviteAsync(administrator, invitationCommand, default);
+        Assert.True(inviteReplay.IsReplay);
+        Assert.Null(inviteReplay.ActivationCode);
+        var companionInvitation = await auth.InviteAsync(administrator, new(Guid.NewGuid(), companionAccount.PublicId, "FIXTURE-VERIFY-2"), default);
+        Assert.NotEqual(invitation.ActivationCode, companionInvitation.ActivationCode);
+        await Assert.ThrowsAsync<AuthenticationRejectedException>(() =>
+            auth.StartAsync(new(companion.NationalId, invitation.ActivationCode!, LoginMode.Activation), default));
+        Assert.Equal(0, sms.Count);
+        var activated = await auth.StartAsync(new(person.NationalId, invitation.ActivationCode!, LoginMode.Activation), default);
+        Assert.Equal(person.Mobile, sms.Mobile);
+        Assert.Equal(1, sms.Count);
+        var incorrect = sms.Code == "000000" ? "000001" : "000000";
+        await Assert.ThrowsAsync<AuthenticationRejectedException>(() =>
+            auth.FinishAsync(new(activated.ChallengeId, incorrect, "Fixture-password-123"), default));
+        var issued = await auth.FinishAsync(new(activated.ChallengeId, sms.Code!, "Fixture-password-123"), default);
+        var resolved = await access.ResolveSessionAsync(issued.Token, default);
+        Assert.NotNull(resolved); Assert.Equal(owner.AccountId, resolved!.AccountId);
+        await Assert.ThrowsAsync<AuthenticationRejectedException>(() =>
+            auth.FinishAsync(new(activated.ChallengeId, sms.Code!, "Fixture-password-123"), default));
+        await Assert.ThrowsAsync<ConflictException>(() =>
+            auth.InviteAsync(administrator, new(Guid.NewGuid(), ownerAccount.PublicId, "FIXTURE-VERIFY-3"), default));
+        var receipts = await db.Set<CommandReceipt>().Select(x => x.ResultJson).ToListAsync();
+        Assert.All(receipts, x => Assert.DoesNotContain(invitation.ActivationCode!, x));
+        Assert.All(receipts, x => Assert.DoesNotContain(issued.Token, x));
+        var credentials = await db.Set<AccountCredential>().AsNoTracking().ToListAsync();
+        Assert.Null(credentials.Single(x => x.AccountId == ownerAccount.Id).ActivationHash);
+        Assert.NotEqual("Fixture-password-123", credentials.Single(x => x.AccountId == ownerAccount.Id).PasswordHash);
+        await Assert.ThrowsAsync<AuthenticationRejectedException>(() =>
+            auth.StartAsync(new(companion.NationalId, "Fixture-password-123", LoginMode.Password), default));
+
+        testClock.Advance(TimeSpan.FromMinutes(2));
+        var normal = await auth.StartAsync(new(person.NationalId, "Fixture-password-123", LoginMode.Password), default);
+        var wrong = sms.Code == "000000" ? "000001" : "000000";
+        for (var i = 0; i < 5; i++)
+            await Assert.ThrowsAsync<AuthenticationRejectedException>(() => auth.FinishAsync(new(normal.ChallengeId, wrong, null), default));
+        await Assert.ThrowsAsync<AuthenticationRejectedException>(() => auth.FinishAsync(new(normal.ChallengeId, sms.Code!, null), default));
+        Assert.Equal(5, (await db.Set<LoginChallenge>().AsNoTracking().SingleAsync(x => x.PublicId == normal.ChallengeId)).FailedAttempts);
+
+        testClock.Advance(TimeSpan.FromMinutes(2));
+        sms.Accept = false;
+        await Assert.ThrowsAsync<AuthenticationUnavailableException>(() =>
+            auth.StartAsync(new(person.NationalId, "Fixture-password-123", LoginMode.Password), default));
+        Assert.Equal(0, await db.Set<LoginChallenge>().CountAsync(x => x.DeliveredAt == null && x.ConsumedAt == null));
+        await administration.LogoutAsync(owner, issued.Token, default);
+        Assert.Null(await access.ResolveSessionAsync(issued.Token, default));
+    }
+
+    private sealed class FixtureClock(DateTimeOffset now) : TimeProvider
+    {
+        private DateTimeOffset current = now;
+        public override DateTimeOffset GetUtcNow() => current;
+        public void Advance(TimeSpan span) => current += span;
+    }
+
+    private sealed class FixtureOtpDelivery : IOtpDelivery
+    {
+        public bool IsConfigured => true;
+        public bool Accept { get; set; } = true;
+        public int Count { get; private set; }
+        public string? Mobile { get; private set; }
+        public string? Code { get; private set; }
+        public Task<bool> SendAsync(string registeredMobile, string code, CancellationToken ct)
+        {
+            Count++; Mobile = registeredMobile; Code = code;
+            return Task.FromResult(Accept);
+        }
     }
 
     private static async Task<string> CreateDisposableDatabaseAsync()

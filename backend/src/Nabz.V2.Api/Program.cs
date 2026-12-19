@@ -21,6 +21,9 @@ builder.Services.AddV2Database(cs);
 builder.Services.AddSingleton(TimeProvider.System);
 builder.Services.AddScoped<IAccessService, AccessService>();
 builder.Services.AddScoped<IAccountAccessService, AccountAccessService>();
+builder.Services.AddSingleton(new AuthenticationCrypto(builder.Configuration["V2Auth:OtpPepper"]));
+builder.Services.AddSingleton<IOtpDelivery>(_ => new OtpRelayDelivery(builder.Configuration["V2Auth:RelayUrl"], builder.Configuration["V2Auth:RelayBearer"]));
+builder.Services.AddScoped<IAuthenticationService, Nabz.Infrastructure.V2.AuthenticationService>();
 builder.Services.AddScoped<IIdentityCareService, IdentityCareService>();
 builder.Services.AddScoped<IWorkflowService, WorkflowService>();
 builder.Services.AddScoped<IClinicalRecordService, ClinicalRecordService>();
@@ -32,6 +35,8 @@ builder.Services.AddProblemDetails();
 builder.Services.AddRateLimiter(o =>
 {
     o.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
+    o.AddPolicy("login", ctx => RateLimitPartition.GetFixedWindowLimiter(ctx.Connection.RemoteIpAddress?.ToString() ?? "unknown", _ =>
+        new FixedWindowRateLimiterOptions { PermitLimit = 12, Window = TimeSpan.FromMinutes(1), QueueLimit = 0 }));
     o.GlobalLimiter = PartitionedRateLimiter.Create<HttpContext, string>(ctx =>
         RateLimitPartition.GetFixedWindowLimiter(ctx.Connection.RemoteIpAddress?.ToString() ?? "unknown", _ =>
             new FixedWindowRateLimiterOptions { PermitLimit = 120, Window = TimeSpan.FromMinutes(1), QueueLimit = 0 }));
@@ -51,6 +56,9 @@ app.Use(async (context, next) =>
         context.Response.Headers["X-Content-Type-Options"] = "nosniff";
         var (status, code) = exception switch
         {
+            AuthenticationRejectedException => (401, "authentication_rejected"),
+            AuthenticationLimitedException => (429, "authentication_limited"),
+            AuthenticationUnavailableException => (503, "authentication_unavailable"),
             DomainRuleException d => (422, d.Code),
             ConflictException c => (409, c.Code),
             AccessDeniedException => (403, "access_denied"),

@@ -113,6 +113,7 @@ public static class V2DatabaseRegistration
     {
         services.AddDbContext<V2DbContext>(o => o.UseSqlServer(cs));
         services.AddScoped<V2Repositories>();
+        services.AddScoped<IAuthenticationRepository, V2AuthenticationRepository>();
         services.AddScoped<IAccountAccessRepository, V2AccountAccessRepository>();
         services.AddScoped<IAccessRepository>(s => s.GetRequiredService<V2Repositories>());
         services.AddScoped<ICareRepository>(s => s.GetRequiredService<V2Repositories>());

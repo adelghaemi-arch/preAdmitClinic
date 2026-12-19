@@ -7,6 +7,7 @@ import { useEffect, useRef, useState, type FormEvent } from "react";
 import { ClipboardList, FileSpreadsheet, LogOut, Search, ShieldCheck } from "lucide-react";
 import { v2Api, V2ApiError, type ImportResult, type ImportRow, type RecordSummary, type Role } from "./api";
 import { readRoster } from "./roster";
+import { LoginPanel } from "./LoginPanel";
 import { AccountAccessPanel } from "./AccountAccessPanel";
 
 const input = "w-full rounded-xl border border-slate-300 bg-white px-3 py-2.5 text-sm focus:outline-2 focus:outline-emerald-600";
@@ -57,10 +58,6 @@ export function V2WorkspacePage() {
     catch (e) { if (!controller.signal.aborted && !(e instanceof V2ApiError && e.status === 401)) warning = "اطلاعات محلی پاک شد؛ لغو نشست در سرور تأیید نشد."; }
     finally { if (active.current === controller) { clear(); if (warning) setError(warning); } }
   }
-  function connect(event: FormEvent) {
-    event.preventDefault();
-    void run(signal => v2Api.session(token, signal), data => setRoles(data.roles));
-  }
   function search(event: FormEvent) {
     event.preventDefault(); setRecord(null);
     void run(signal => v2Api.record(token, recordId.trim(), signal), setRecord);
@@ -78,11 +75,7 @@ export function V2WorkspacePage() {
     </header>
     <div className="mx-auto max-w-6xl space-y-4 p-5">
       {error && <div role="alert" className="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-800">{error}</div>}
-      {!roles ? <section className={card + " mx-auto max-w-lg"}>
-        <h2 className="mb-2 text-lg font-bold">اتصال به محیط آزمون</h2>
-        <p className="mb-4 text-sm leading-7 text-slate-600">فقط نشست معتبر V2 پذیرفته می‌شود. در این مرحله ورود عادی هنوز تکمیل نشده است.</p>
-        <form onSubmit={connect} className="space-y-3"><label className="block text-sm">توکن نشست<input dir="ltr" type="password" autoComplete="off" className={input + " mt-2"} value={token} onChange={e => setToken(e.target.value)} required /></label><button className={button} disabled={busy || !token.trim()}>بررسی نشست</button></form>
-      </section> : <div className="grid gap-4 lg:grid-cols-2">
+      {!roles ? <LoginPanel onLogin={(issuedToken, issuedRoles) => { setToken(issuedToken); setRoles(issuedRoles); setError(""); }} /> : <div className="grid gap-4 lg:grid-cols-2">
         <section className={card}>
           <div className="mb-5 flex items-center gap-2"><ClipboardList className="text-emerald-700"/><h2 className="text-lg font-bold">پرونده سلامت</h2></div>
           <form onSubmit={search} className="space-y-3"><label className="block text-sm">شناسه عمومی پرونده<input dir="ltr" className={input + " mt-2"} value={recordId} onChange={e => setRecordId(e.target.value)} required pattern="[0-9a-fA-F-]{36}"/></label><button className={button} disabled={busy}><Search size={16}/> مشاهده پرونده</button></form>

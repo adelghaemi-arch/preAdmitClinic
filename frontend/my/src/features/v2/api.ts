@@ -5,6 +5,10 @@
 */
 export type Role = "ProductAdmin" | "HospitalAdmin" | "Clinician" | "Reception" | "UnitOperator" | "Supervisor" | "Owner" | "Companion";
 export type RecordScope = "Profile" | "Appointment" | "Form" | "Journey" | "Result" | "Report" | "FollowUp" | "File";
+export type LoginMode = "Password" | "Activation";
+export type LoginChallenge = { challengeId: string; expiresAt: string };
+export type IssuedSession = { token: string; expiresAt: string };
+export type Invitation = { accountId: string; expiresAt: string; activationCode: string | null; isReplay: boolean };
 export type ProvisionedAccount = { accountId: string; personId: string; initialRole: Role };
 export type CompanionConsent = { recordId: string; companionAccountId: string; scopes: string; validUntil: string | null; active: boolean };
 type CommandResult<T> = { value: T; isReplay: boolean };
@@ -19,7 +23,7 @@ export class V2ApiError extends Error {
 async function request<T>(token: string, path: string, signal: AbortSignal, body?: unknown): Promise<T> {
   const response = await fetch(root + path, {
     method: body === undefined ? "GET" : "POST",
-    headers: { Authorization: "Bearer " + token, ...(body === undefined ? {} : { "Content-Type": "application/json" }) },
+    headers: { ...(token ? { Authorization: "Bearer " + token } : {}), ...(body === undefined ? {} : { "Content-Type": "application/json" }) },
     body: body === undefined ? undefined : JSON.stringify(body),
     cache: "no-store",
     credentials: "omit",
@@ -30,6 +34,12 @@ async function request<T>(token: string, path: string, signal: AbortSignal, body
   return response.json() as Promise<T>;
 }
 export const v2Api = {
+  startLogin: (nationalId: string, secret: string, mode: LoginMode, signal: AbortSignal) =>
+    request<LoginChallenge>("", "/session/start", signal, { nationalId, secret, mode }),
+  finishLogin: (challengeId: string, code: string, newPassword: string | null, signal: AbortSignal) =>
+    request<IssuedSession>("", "/session/finish", signal, { challengeId, code, newPassword }),
+  inviteAccount: (token: string, accountId: string, verificationReference: string, signal: AbortSignal) =>
+    request<Invitation>(token, "/accounts/invitation", signal, { commandId: crypto.randomUUID(), accountId, verificationReference }),
   logout: (token: string, signal: AbortSignal) => request<void>(token, "/session/logout", signal, {}),
   provisionAccount: (token: string, personId: string, initialRole: Role, signal: AbortSignal) =>
     request<CommandResult<ProvisionedAccount>>(token, "/accounts", signal, { commandId: crypto.randomUUID(), personId, initialRole }),

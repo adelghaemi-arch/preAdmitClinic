@@ -21,7 +21,15 @@ try {
     $generated = (dotnet run --no-build --project backend/src/Nabz.V2.Schema/Nabz.V2.Schema.csproj) -join "`n"
     if ($LASTEXITCODE) { throw 'Offline schema generation failed' }
     $checkedIn = (Get-Content -Encoding utf8 backend/schema/v2-initial.sql) -join "`n"
-    if ($generated.Trim() -ne $checkedIn.Trim()) { throw 'Generated initial schema differs from checked-in snapshot' }
+    if ($generated.Trim() -ne $checkedIn.Trim()) {
+        # DDL خروجی مدل است و هیچ داده یا اتصال واقعی ندارد؛ فقط در CI برای بررسی اختلاف چاپ شود.
+        if ($env:GITHUB_ACTIONS -eq 'true') {
+            Write-Output 'BEGIN V2 GENERATED DDL'
+            Write-Output $generated
+            Write-Output 'END V2 GENERATED DDL'
+        }
+        throw 'Generated initial schema differs from checked-in snapshot'
+    }
     if (-not $SkipFrontend) {
         Push-Location frontend/my
         try {
