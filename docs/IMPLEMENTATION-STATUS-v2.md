@@ -9,7 +9,7 @@ Branch: `feature/master-design-v2-rebuild-verified`, based on `0ab8f02` (recover
 | Stage | Scope | Status / remaining acceptance gate |
 |---|---|---|
 | M0-A | Architecture and test gate | Local validation script and GitHub Actions branch CI; security/deployment acceptance pending |
-| M0-B | New fresh schema | SQL generation validated offline, 66 tables; actual SQL Server installation, integrity and concurrency integration tests pending. Fresh-only initializer implemented with explicit connection and DB-name confirmation, metadata visibility and emptiness checks, transaction and no seed. Schema not approved for production. |
+| M0-B | New fresh schema | SQL generation validated offline, 66 tables; a CI-only disposable SQL Server integration gate now provisions fresh DDL, exercises uniqueness, concurrent start, consent and logout. Its run result is pending; target hospital SQL Server installation remains untested. Fresh-only initializer implemented with explicit connection and DB-name confirmation, metadata visibility and emptiness checks, transaction and no seed. Schema not approved for production. |
 | M1-A | Identity and scoped access | Person/Account/HealthRecord, membership, episode, import per row, scoped session checks, fallback physician implemented in initial services. Account provisioning for existing identities, owner-approved companion scope replacement/revocation, active clinical responsibility check, server-side logout and related UI/unit coverage added. Secure bootstrap, normal OTP/session issuance, role/work allocation, identity review/merge, SQL and HTTP integration and publication-level authorization remain. Account provisioning alone is not authentication. |
 | M1-B | Clinical forms and observations | Observation create/correction append versions; concept and form version data model present. Full form draft/sync, clinical compatibility and review, publication, read history and report management remain. |
 | M2-A | Attendance, appointment, workflow | Active process start, atomic active-slot constraints, attempt state domain rules. Appointment and attendance services, queue/station routing, workflow transitions, dependency handling, atomic destination transfer, service additions and notifications remain. |
@@ -29,6 +29,10 @@ Branch: `feature/master-design-v2-rebuild-verified`, based on `0ab8f02` (recover
 ## Remote continuation evidence
 
 The three initial commits are verified on the GitHub branch; `main` remains unchanged. This increment adds account/consent/logout service and repository implementations and unit tests without changing the existing schema. GitHub CI is configured; results must be checked before release. Local managed execution is currently unavailable. No SQL or SMS connection is opened in this increment.
+
+## SQL integration gate
+
+`backend/tests/Nabz.V2.SqlIntegrationTests` only runs with the explicit GitHub Actions disposable-container marker, localhost:1433, and a per-run new database name. It never uses the hospital connection, refuses existing databases, and does not execute migrations or drop a database. The test container is discarded by CI. The synthetic identities in that test are not startup seed data. The SQL Server 2022 container verifies portable relational behavior; target SQL Server 2025 and deployment acceptance remain separate.
 
 ## Handoff
 
