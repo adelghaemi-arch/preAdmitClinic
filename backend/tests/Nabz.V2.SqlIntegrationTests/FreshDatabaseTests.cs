@@ -27,6 +27,20 @@ public sealed class FreshDatabaseTests
         await using var db = new V2DbContext(options);
         await ApplyCreateOnlySchemaAsync(db, connectionString);
         var now = DateTimeOffset.UtcNow;
+        var bootstrapRepos = new V2Repositories(db);
+        var bootstrap = new BootstrapService(new V2BootstrapRepository(db), bootstrapRepos, bootstrapRepos, TimeProvider.System);
+        var setup = new BootstrapCommand("Fixture hospital",
+            new("1234567814", "Fixture", "Platform", "09000000008", "FIXTURE-PLATFORM"),
+            new("1234567822", "Fixture", "Admin", "09000000008", "FIXTURE-ADMIN"),
+            new("1234567830", "Fixture", "Fallback", "09000000009", "FIXTURE-FALLBACK"));
+        var installed = await bootstrap.InitializeAsync(setup, default);
+        Assert.Equal(3, installed.Invitations.Count);
+        Assert.Equal(3, installed.Invitations.Select(i => i.ActivationCode).Distinct().Count());
+        var profile = await db.Set<HospitalProfile>().AsNoTracking().SingleAsync();
+        Assert.True(await new V2AccountAccessRepository(db).HasActiveRoleAsync(profile.FallbackPhysicianAccountId, Role.Clinician, now, default));
+        Assert.Equal(3, await db.Set<HealthRecord>().CountAsync());
+        await Assert.ThrowsAsync<ConflictException>(() => bootstrap.InitializeAsync(setup, default));
+        Assert.Equal(3, await db.Set<Account>().CountAsync());
 
         // همه اشخاص ساختگی‌اند و تنها در کانتینر SQL موقت آزمون ساخته می‌شوند.
         var person = new Person { NationalId = "1234567891", FirstName = "Fixture", LastName = "Owner", Mobile = "09000000001" };
@@ -127,13 +141,9 @@ public sealed class FreshDatabaseTests
         Assert.Equal(1, await db.Set<AuditEvent>().CountAsync(x => x.Action == "session_revoked"));
 
         // هم‌زمانی موبایل مشترک حتی با داشتن دعوت و OTP شخص دیگر مجوز ورود به آن حساب نیست.
-        var administratorPerson = new Person { NationalId = "1234567865", FirstName = "Fixture", LastName = "Admin", Mobile = "09000000004" };
-        db.Add(administratorPerson); await db.SaveChangesAsync();
-        var administratorAccount = new Account { PersonId = administratorPerson.Id };
-        db.Add(administratorAccount); await db.SaveChangesAsync();
-        db.Add(new RoleAssignment { AccountId = administratorAccount.Id, Role = Role.HospitalAdmin });
-        await db.SaveChangesAsync();
-        var administrator = new Actor(administratorAccount.Id, administratorPerson.Id, new HashSet<Role> { Role.HospitalAdmin });
+        var administratorId = installed.Invitations.Single(i => i.Role == Role.HospitalAdmin).AccountId;
+        var administratorAccount = await db.Set<Account>().AsNoTracking().SingleAsync(x => x.PublicId == administratorId);
+        var administrator = new Actor(administratorAccount.Id, administratorAccount.PersonId, new HashSet<Role> { Role.HospitalAdmin });
         var testClock = new FixtureClock(now);
         var sms = new FixtureOtpDelivery();
         var auth = new AuthenticationService(new V2AuthenticationRepository(db), new V2AccountAccessRepository(db),

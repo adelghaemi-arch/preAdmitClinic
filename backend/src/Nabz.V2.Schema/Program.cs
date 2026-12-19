@@ -9,6 +9,9 @@ using Nabz.Database.EF.Sql.V2;
 using System.Data;
 using System.Text.RegularExpressions;
 
+if (args.Length > 0 && args[0] == "--bootstrap-initial-identities")
+    return await BootstrapCli.RunAsync(args);
+
 var options = new DbContextOptionsBuilder<V2DbContext>()
     .UseSqlServer("Server=offline;Database=OnlyForSqlGeneration;Integrated Security=true;Encrypt=true;")
     .Options;
@@ -22,7 +25,7 @@ if (args.Length == 0 || args.SequenceEqual(["--print"]))
 }
 if (args.Length != 3 || args[0] != "--initialize-empty" || args[1] != "--confirm-database" || string.IsNullOrWhiteSpace(args[2]))
 {
-    Console.Error.WriteLine("Usage: Nabz.V2.Schema [--print | --initialize-empty --confirm-database <exact_database_name>]");
+    Console.Error.WriteLine("Usage: Nabz.V2.Schema [--print | --initialize-empty --confirm-database <exact_database_name> | --bootstrap-initial-identities --confirm-database <exact_database_name>]");
     return 2;
 }
 
