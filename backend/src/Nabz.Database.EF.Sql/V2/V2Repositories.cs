@@ -117,6 +117,7 @@ public static class V2DatabaseRegistration
         services.AddScoped<IRecordSelectionRepository, V2RecordSelectionRepository>();
         services.AddScoped<IAttendanceRepository, V2AttendanceRepository>();
         services.AddScoped<IAppointmentRepository, V2AppointmentRepository>();
+    services.AddScoped<IOperationsRepository, V2OperationsRepository>();
         services.AddScoped<IAccountAccessRepository, V2AccountAccessRepository>();
         services.AddScoped<IAccessRepository>(s => s.GetRequiredService<V2Repositories>());
         services.AddScoped<ICareRepository>(s => s.GetRequiredService<V2Repositories>());
