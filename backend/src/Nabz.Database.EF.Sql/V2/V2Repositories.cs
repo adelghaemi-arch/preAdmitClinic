@@ -91,9 +91,19 @@ public sealed class V2Repositories(V2DbContext db) : IAccessRepository, ICareRep
             return result;
         }
         catch (DbUpdateConcurrencyException) { throw new ConflictException("concurrent_update"); }
-        catch (DbUpdateException e) when (e.InnerException is SqlException { Number: 2601 or 2627 or 1205 }) { throw new ConflictException("concurrent_or_duplicate"); }
-        catch (SqlException e) when (e.Number == 1205) { throw new ConflictException("concurrent_update_retry"); }
+        // EF ممکن است deadlock را در InvalidOperationException و سپس DbUpdateException بپیچد.
+        // کل تراکنش برمی‌گردد؛ retry فقط در سطح فرمان با شناسه idempotency انجام می‌شود.
+        catch (Exception e) when (ContainsSqlError(e, 1205)) { throw new ConflictException("concurrent_update_retry"); }
+        catch (Exception e) when (ContainsSqlError(e, 2601, 2627)) { throw new ConflictException("concurrent_or_duplicate"); }
         finally { db.ChangeTracker.Clear(); }
+    }
+
+    private static bool ContainsSqlError(Exception exception, params int[] numbers)
+    {
+        for (Exception? current = exception; current is not null; current = current.InnerException)
+            if (current is SqlException sql && sql.Errors.Cast<SqlError>().Any(error => numbers.Contains(error.Number)))
+                return true;
+        return false;
     }
 }
 

@@ -116,8 +116,8 @@ public sealed class FreshDatabaseTests
         var b = StartAsync();
         gate.SetResult(true);
         var attempts = await Task.WhenAll(a, b);
-        Assert.Single(attempts.Where(x => x == "committed"));
-        Assert.Single(attempts.Where(x => x == "conflict"));
+        Assert.Single(attempts, x => x == "committed");
+        Assert.Single(attempts, x => x == "conflict");
         Assert.Equal(1, await db.Set<ProcessInstance>().CountAsync(x => x.PersonId == person.Id && x.IsActive));
         Assert.Equal(1, await db.Set<OutboxMessage>().CountAsync(x => x.Kind == "ProcessStarted"));
         Assert.Equal(1, await db.Set<AuditEvent>().CountAsync(x => x.Action == "process_started"));
