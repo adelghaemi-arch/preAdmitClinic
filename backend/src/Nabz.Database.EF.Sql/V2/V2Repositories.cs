@@ -26,6 +26,12 @@ public sealed class V2Repositories(V2DbContext db) : IAccessRepository, ICareRep
         return new(account.Id, account.PersonId, roles.ToHashSet());
     }
     public Task<long?> GetRecordPersonIdAsync(long id, CancellationToken ct) => Set<HealthRecord>().AsNoTracking().Where(x => x.Id == id).Select(x => (long?)x.PersonId).SingleOrDefaultAsync(ct);
+    public Task<bool> HasActiveClinicalResponsibilityAsync(long accountId, long recordId, DateTimeOffset now, CancellationToken ct) =>
+        (from ep in Set<CareEpisode>() join a in Set<Account>() on ep.ResponsibleAccountId equals a.Id
+         join r in Set<RoleAssignment>() on a.Id equals r.AccountId
+         where ep.HealthRecordId == recordId && ep.State != EpisodeState.Dispositioned && a.Id == accountId && a.IsActive
+             && r.Role == Role.Clinician && r.ContractId == null && r.RevokedAt == null && (r.ValidUntil == null || r.ValidUntil > now)
+         select ep.Id).AnyAsync(ct);
     public async Task<RecordScope> GetGrantedScopesAsync(long accountId, long recordId, DateTimeOffset now, CancellationToken ct)
     {
         var scopes = await (from g in Set<RecordGrant>().AsNoTracking()
@@ -97,6 +103,7 @@ public static class V2DatabaseRegistration
     {
         services.AddDbContext<V2DbContext>(o => o.UseSqlServer(cs));
         services.AddScoped<V2Repositories>();
+        services.AddScoped<IAccountAccessRepository, V2AccountAccessRepository>();
         services.AddScoped<IAccessRepository>(s => s.GetRequiredService<V2Repositories>());
         services.AddScoped<ICareRepository>(s => s.GetRequiredService<V2Repositories>());
         services.AddScoped<ICommandRepository>(s => s.GetRequiredService<V2Repositories>());

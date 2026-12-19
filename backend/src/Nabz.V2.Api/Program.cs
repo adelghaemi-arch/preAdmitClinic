@@ -20,6 +20,7 @@ if (string.IsNullOrWhiteSpace(cs)) throw new InvalidOperationException("Connecti
 builder.Services.AddV2Database(cs);
 builder.Services.AddSingleton(TimeProvider.System);
 builder.Services.AddScoped<IAccessService, AccessService>();
+builder.Services.AddScoped<IAccountAccessService, AccountAccessService>();
 builder.Services.AddScoped<IIdentityCareService, IdentityCareService>();
 builder.Services.AddScoped<IWorkflowService, WorkflowService>();
 builder.Services.AddScoped<IClinicalRecordService, ClinicalRecordService>();

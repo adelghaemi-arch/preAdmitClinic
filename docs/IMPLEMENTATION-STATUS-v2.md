@@ -2,21 +2,21 @@
 
 Normative requirements remain exclusively in [MASTER-DESIGN-v2.md](MASTER-DESIGN-v2.md). This tracker describes implementation and evidence; it does not replace the source of truth.
 
-Branch: `feature/master-design-v2-rebuild`, based on `0ab8f02`. Initial deployment: **fresh empty SQL Server database only**. No legacy migrations, data conversion, automatic seeding, database dropping or existing DB access. Legacy source remains for audit/reuse and the legacy host is disabled by default.
+Branch: `feature/master-design-v2-rebuild-verified`, based on `0ab8f02` (recovered original commits and continued in GitHub). Initial deployment: **fresh empty SQL Server database only**. No legacy migrations, data conversion, automatic seeding, database dropping or existing DB access. Legacy source remains for audit/reuse and the legacy host is disabled by default.
 
 ## Implemented increment and release gates
 
 | Stage | Scope | Status / remaining acceptance gate |
 |---|---|---|
-| M0-A | Architecture and test gate | Local validation script; full CI/security/deployment acceptance pending |
+| M0-A | Architecture and test gate | Local validation script and GitHub Actions branch CI; security/deployment acceptance pending |
 | M0-B | New fresh schema | SQL generation validated offline, 66 tables; actual SQL Server installation, integrity and concurrency integration tests pending. Fresh-only initializer implemented with explicit connection and DB-name confirmation, metadata visibility and emptiness checks, transaction and no seed. Schema not approved for production. |
-| M1-A | Identity and scoped access | Person/Account/HealthRecord, membership, episode, import per row, scoped session checks, fallback physician implemented in initial services. OTP/session issuance, account provisioning, role/work allocation, identity review and merge, grant consent and revocation UI and integration tests remain. |
+| M1-A | Identity and scoped access | Person/Account/HealthRecord, membership, episode, import per row, scoped session checks, fallback physician implemented in initial services. Account provisioning for existing identities, owner-approved companion scope replacement/revocation, active clinical responsibility check, server-side logout and related UI/unit coverage added. Secure bootstrap, normal OTP/session issuance, role/work allocation, identity review/merge, SQL and HTTP integration and publication-level authorization remain. Account provisioning alone is not authentication. |
 | M1-B | Clinical forms and observations | Observation create/correction append versions; concept and form version data model present. Full form draft/sync, clinical compatibility and review, publication, read history and report management remain. |
 | M2-A | Attendance, appointment, workflow | Active process start, atomic active-slot constraints, attempt state domain rules. Appointment and attendance services, queue/station routing, workflow transitions, dependency handling, atomic destination transfer, service additions and notifications remain. |
 | M2-B/C | External integrations, results, reporting | Structural tables only. Connectors, namespace/link validation, raw retention, mapping, reconciliation, expected result and immutable issue/publication/late-result use cases remain. |
 | M3 | Follow-up, projections, worker, monitoring | Audit, receipt and outbox written transactionally for implemented commands; persistent follow-up schema. Independent worker/retries/dead letter, read DB, Redis, dashboards, notifications, control plane, observability and follow-up services remain. |
 | M4 | Deployment, restoration, rollout | Not implemented. No DB has been provisioned and no production acceptance claimed. |
-| UI | Separate RTL pilot | Actual V2 session check, record lookup, Excel membership import using typed API. Main legacy UI remains archival and should not be deployed against V2. All clinical/operational role workspaces and login require completion. |
+| UI | Separate RTL pilot | Actual V2 session check, record lookup, Excel membership import using typed API. Main legacy UI remains archival and should not be deployed against V2. Account administration and companion consent controls and real server session revocation added; all clinical/operational role workspaces and normal login require completion. |
 
 ## Offline evidence
 
@@ -25,6 +25,10 @@ Branch: `feature/master-design-v2-rebuild`, based on `0ab8f02`. Initial deployme
 - `backend/schema/v2-initial.sql`: generated from EF model using the offline generator. No database connection opened.
 - V2 isolated frontend TypeScript check passed; full legacy frontend TypeScript check has existing errors. V2 standalone production build passed using Vite runner config loader; output utility styles checked. No browser end-to-end validation.
 - Actual authentication, clinical security, SQL race conditions, UI end-to-end, latency and external adapters are not certified by these tests.
+
+## Remote continuation evidence
+
+The three initial commits are verified on the GitHub branch; `main` remains unchanged. This increment adds account/consent/logout service and repository implementations and unit tests without changing the existing schema. GitHub CI is configured; results must be checked before release. Local managed execution is currently unavailable. No SQL or SMS connection is opened in this increment.
 
 ## Handoff
 

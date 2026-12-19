@@ -29,6 +29,11 @@ public sealed class AccessService(IAccessRepository repository, TimeProvider clo
         // نقش فنی یا دانستن شناسه پرونده به خودی خود مجوز درمانی ایجاد نمی‌کند.
         if (actor.Roles.Contains(Role.Owner) && personId == actor.PersonId && (OwnScopes & scope) == scope)
             return true;
+        // پزشک صرفاً در رابطه درمانی فعال به سابقه بالینی دسترسی دارد؛ نقش به تنهایی کافی نیست.
+        if (actor.Roles.Contains(Role.Clinician) && await repository.HasActiveClinicalResponsibilityAsync(actor.AccountId, recordId, clock.GetUtcNow(), ct))
+            return (scope & ~(OwnScopes | RecordScope.Clinical | RecordScope.Result | RecordScope.Report | RecordScope.File)) == 0;
+        // رضایت همراه با حذف نقش همراه بی‌اثر می‌شود؛ هیچ رضایتی مجوز مشاهده یادداشت بالینی نیست.
+        if (!actor.Roles.Contains(Role.Companion) || (scope & ~AccountAccessService.CompanionScopes) != 0) return false;
         var grants = await repository.GetGrantedScopesAsync(actor.AccountId, recordId, clock.GetUtcNow(), ct);
         return (grants & scope) == scope;
     }

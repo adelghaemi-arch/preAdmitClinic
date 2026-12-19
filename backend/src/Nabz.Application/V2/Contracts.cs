@@ -46,6 +46,8 @@ public interface IAccessRepository
 {
     Task<Actor?> FindActorByTokenHashAsync(string tokenHash, DateTimeOffset now, CancellationToken ct);
     Task<long?> GetRecordPersonIdAsync(long recordId, CancellationToken ct);
+    // Grant scope and clinical responsibility are independently authorized.
+    Task<bool> HasActiveClinicalResponsibilityAsync(long accountId, long recordId, DateTimeOffset now, CancellationToken ct) => Task.FromResult(false);
     Task<RecordScope> GetGrantedScopesAsync(long accountId, long recordId, DateTimeOffset now, CancellationToken ct);
 }
 public interface ICareRepository

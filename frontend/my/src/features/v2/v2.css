@@ -5,3 +5,5 @@
 html { direction: rtl; font-family: var(--font-sans); }
 body { margin: 0; background: #f8fafc; }
 button:enabled { cursor: pointer; }
+
+@source "./AccountAccessPanel.tsx";

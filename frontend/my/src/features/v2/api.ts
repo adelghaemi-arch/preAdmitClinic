@@ -4,6 +4,10 @@
  Parent Dependencies: Fetch API
 */
 export type Role = "ProductAdmin" | "HospitalAdmin" | "Clinician" | "Reception" | "UnitOperator" | "Supervisor" | "Owner" | "Companion";
+export type RecordScope = "Profile" | "Appointment" | "Form" | "Journey" | "Result" | "Report" | "FollowUp" | "File";
+export type ProvisionedAccount = { accountId: string; personId: string; initialRole: Role };
+export type CompanionConsent = { recordId: string; companionAccountId: string; scopes: string; validUntil: string | null; active: boolean };
+type CommandResult<T> = { value: T; isReplay: boolean };
 export type RecordSummary = { recordId: string; personId: string; firstName: string; lastName: string };
 export type ImportRow = { nationalId: string; mobile: string; firstName: string; lastName: string; birthDate?: string; gender?: string; personnelCode?: string };
 export type ImportResult = { row: number; status: "Imported" | "Rejected" | "Duplicate" | "Conflict"; code?: string; recordId?: string; episodeId?: string };
@@ -22,9 +26,17 @@ async function request<T>(token: string, path: string, signal: AbortSignal, body
     signal,
   });
   if (!response.ok) throw new V2ApiError(response.status);
+  if (response.status === 204) return undefined as T;
   return response.json() as Promise<T>;
 }
 export const v2Api = {
+  logout: (token: string, signal: AbortSignal) => request<void>(token, "/session/logout", signal, {}),
+  provisionAccount: (token: string, personId: string, initialRole: Role, signal: AbortSignal) =>
+    request<CommandResult<ProvisionedAccount>>(token, "/accounts", signal, { commandId: crypto.randomUUID(), personId, initialRole }),
+  grantCompanion: (token: string, recordId: string, companionAccountId: string, scopes: RecordScope[], validUntil: string | null, signal: AbortSignal) =>
+    request<CommandResult<CompanionConsent>>(token, "/companion-consents", signal, { commandId: crypto.randomUUID(), recordId, companionAccountId, scopes: scopes.join(", "), validUntil }),
+  revokeCompanion: (token: string, recordId: string, companionAccountId: string, signal: AbortSignal) =>
+    request<CommandResult<CompanionConsent>>(token, "/companion-consents/revoke", signal, { commandId: crypto.randomUUID(), recordId, companionAccountId }),
   session: (token: string, signal: AbortSignal) => request<{roles: Role[]}>(token, "/session", signal),
   record: (token: string, id: string, signal: AbortSignal) => request<RecordSummary>(token, "/records/" + encodeURIComponent(id), signal),
   importMembers: (token: string, contractId: string, rows: ImportRow[], signal: AbortSignal) =>
