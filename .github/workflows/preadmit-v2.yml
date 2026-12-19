@@ -1,0 +1,31 @@
+# File: .github/workflows/preadmit-v2.yml
+# Description: Build and verify V2 without accessing any patient or legacy database.
+# Parent Dependencies: scripts/validate-v2.ps1, .NET SDK, Node.js
+name: PreAdmit V2 validation
+on:
+  push:
+    branches:
+      - 'feature/master-design-v2-*'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  foundation:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: frontend/my/package-lock.json
+      - name: Restore frontend dependencies
+        working-directory: frontend/my
+        run: npm.cmd ci
+      - name: Build and test V2, verify create-only schema
+        shell: pwsh
+        run: ./scripts/validate-v2.ps1
