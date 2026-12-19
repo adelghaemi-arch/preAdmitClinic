@@ -126,6 +126,37 @@ public sealed class FreshDatabaseTests
         await Assert.ThrowsAsync<AccessDeniedException>(() => selection.SelectAsync(companionActor, record.PublicId, default));
         Assert.Empty((await selection.ListAsync(companionActor, 1, 25, default)).Items);
 
+        // حضور و خروج واقعی مستقل از آغاز دوره، نوبت و پذیرش داخلی هستند.
+        db.Add(new RoleAssignment { AccountId = physicianAccount.Id, Role = Role.Reception });
+        await db.SaveChangesAsync();
+        var receptionist = new Actor(physicianAccount.Id, physician.Id, new HashSet<Role> { Role.Reception });
+        var attendanceService = new AttendanceService(new V2AttendanceRepository(db), new V2AccountAccessRepository(db),
+            repository, repository, new CommandExecution(repository, repository), TimeProvider.System);
+        var arrival = new RecordAttendanceCommand(Guid.NewGuid(), episode.PublicId, null, false);
+        await Assert.ThrowsAsync<AccessDeniedException>(() => attendanceService.RecordAsync(owner, arrival, default));
+        var visit = await attendanceService.RecordAsync(receptionist, arrival, default);
+        Assert.Null(visit.Value.AppointmentId);
+        Assert.False(visit.IsReplay);
+        Assert.True((await attendanceService.RecordAsync(receptionist, arrival, default)).IsReplay);
+        await Assert.ThrowsAsync<ConflictException>(() =>
+            attendanceService.RecordAsync(receptionist, new(Guid.NewGuid(), episode.PublicId, null, false), default));
+        await attendanceService.RecordAsync(receptionist, new(Guid.NewGuid(), episode.PublicId, null, true), default);
+        Assert.Equal(0, await db.Set<Appointment>().CountAsync());
+        Assert.Equal(0, await db.Set<InternalAdmission>().CountAsync());
+        Assert.Equal(EpisodeState.NotStarted, (await db.Set<CareEpisode>().AsNoTracking().SingleAsync(x => x.Id == episode.Id)).State);
+
+        var appointment = new Appointment { EpisodeId = episode.Id, ScheduledAt = now.AddHours(1), State = AppointmentState.Booked };
+        db.Add(appointment); await db.SaveChangesAsync();
+        var bookedVisit = await attendanceService.RecordAsync(receptionist, new(Guid.NewGuid(), episode.PublicId, appointment.Id, false), default);
+        Assert.Equal(appointment.Id, bookedVisit.Value.AppointmentId);
+        Assert.Equal(AppointmentState.Attended, (await db.Set<Appointment>().AsNoTracking().SingleAsync(x => x.Id == appointment.Id)).State);
+        var exit = await attendanceService.RecordAsync(receptionist, new(Guid.NewGuid(), episode.PublicId, null, true), default);
+        Assert.Equal(appointment.Id, exit.Value.AppointmentId);
+        Assert.Equal(4, await db.Set<AttendanceEvent>().CountAsync(x => x.EpisodeId == episode.Id));
+        Assert.Equal(0, await db.Set<ProcessInstance>().CountAsync());
+        Assert.Equal(0, await db.Set<InternalAdmission>().CountAsync());
+        Assert.Equal(EpisodeState.NotStarted, (await db.Set<CareEpisode>().AsNoTracking().SingleAsync(x => x.Id == episode.Id)).State);
+
         // دو درخواست مستقل با دو context و transaction، جایگاه فعال مشترک را رقابت می‌کنند.
         var gate = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
         async Task<string> StartAsync()

@@ -27,6 +27,7 @@ builder.Services.AddScoped<Nabz.Application.V2.IAuthenticationService, Nabz.Infr
 builder.Services.AddScoped<IIdentityCareService, IdentityCareService>();
 builder.Services.AddScoped<IRecordSelectionService, RecordSelectionService>();
 builder.Services.AddScoped<IWorkflowService, WorkflowService>();
+builder.Services.AddScoped<IAttendanceService, AttendanceService>();
 builder.Services.AddScoped<IClinicalRecordService, ClinicalRecordService>();
 builder.Services.AddScoped<CommandExecution>();
 builder.Services.AddAuthentication("V2Session").AddScheme<AuthenticationSchemeOptions, SessionAuthenticationHandler>("V2Session", _ => {});
